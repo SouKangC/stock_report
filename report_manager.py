@@ -80,14 +80,32 @@ class ManualInputDialog(tk.Toplevel):
         self.shares_var = tk.StringVar()
         ttk.Entry(info_frame, textvariable=self.shares_var, width=30).grid(row=2, column=1, padx=5, pady=3)
 
-        # --- Quarterly data ---
+        # --- Quarterly data (Text widget for reliable macOS scrolling) ---
         q_frame = ttk.LabelFrame(self, text="季度数据", padding=10)
         q_frame.pack(fill="both", expand=True, padx=15, pady=5)
 
-        # Headers
-        ttk.Label(q_frame, text="季度标签", font=_FONTS["heading"]).grid(row=0, column=0, padx=5, pady=(0, 4))
-        ttk.Label(q_frame, text="净利润(百万)", font=_FONTS["heading"]).grid(row=0, column=1, padx=5, pady=(0, 4))
-        ttk.Label(q_frame, text="营业收入(百万)", font=_FONTS["heading"]).grid(row=0, column=2, padx=5, pady=(0, 4))
+        # Header row (fixed, outside scrollable area)
+        hdr = ttk.Frame(q_frame)
+        hdr.pack(fill="x", pady=(0, 4))
+        ttk.Label(hdr, text="季度标签", font=_FONTS["heading"], width=12,
+                  anchor="center").pack(side="left", padx=5)
+        ttk.Label(hdr, text="净利润(百万)", font=_FONTS["heading"], width=15,
+                  anchor="center").pack(side="left", padx=5)
+        ttk.Label(hdr, text="营业收入(百万)", font=_FONTS["heading"], width=15,
+                  anchor="center").pack(side="left", padx=5)
+
+        # Scrollable Text widget with embedded Entry rows
+        txt_frame = ttk.Frame(q_frame)
+        txt_frame.pack(fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(txt_frame, orient="vertical")
+        self._quarter_text = tk.Text(
+            txt_frame, height=6, wrap="none", cursor="arrow",
+            bg=_COLORS["bg"], relief="flat", borderwidth=0,
+            yscrollcommand=scrollbar.set,
+        )
+        scrollbar.config(command=self._quarter_text.yview)
+        self._quarter_text.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
 
         self.quarter_entries = []
         now = datetime.now()
@@ -100,11 +118,18 @@ class ManualInputDialog(tk.Toplevel):
             income_var = tk.StringVar()
             rev_var = tk.StringVar()
 
-            row = i + 1
-            ttk.Entry(q_frame, textvariable=label_var, width=12).grid(row=row, column=0, padx=5, pady=2)
-            ttk.Entry(q_frame, textvariable=income_var, width=15).grid(row=row, column=1, padx=5, pady=2)
-            ttk.Entry(q_frame, textvariable=rev_var, width=15).grid(row=row, column=2, padx=5, pady=2)
+            row_frame = ttk.Frame(self._quarter_text)
+            ttk.Entry(row_frame, textvariable=label_var, width=12).pack(side="left", padx=5, pady=2)
+            ttk.Entry(row_frame, textvariable=income_var, width=15).pack(side="left", padx=5, pady=2)
+            ttk.Entry(row_frame, textvariable=rev_var, width=15).pack(side="left", padx=5, pady=2)
+
+            self._quarter_text.window_create("end", window=row_frame)
+            if i < 7:
+                self._quarter_text.insert("end", "\n")
             self.quarter_entries.append((label_var, income_var, rev_var))
+
+        # Make Text read-only (entries inside remain editable)
+        self._quarter_text.configure(state="disabled")
 
         # --- Buttons ---
         btn_frame = ttk.Frame(self, padding=(15, 12))
