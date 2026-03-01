@@ -99,11 +99,16 @@ class ManualInputDialog(tk.Toplevel):
         self.q_tree.pack(side="left", fill="both", expand=True)
         q_scroll.pack(side="right", fill="y")
 
+        # Zebra stripes
+        self.q_tree.tag_configure("stripe", background=_COLORS["tree_stripe"])
+
         now = datetime.now()
         for i in range(8):
             year = now.year - i // 4
             q_num = 4 - (i % 4)
-            self.q_tree.insert("", "end", values=(f"{year}Q{q_num}", "", ""))
+            tags = ("stripe",) if i % 2 == 1 else ()
+            self.q_tree.insert("", "end", values=(f"{year}Q{q_num}", "", ""),
+                               tags=tags)
 
         # Double-click to edit a cell
         self._edit_widget = None
