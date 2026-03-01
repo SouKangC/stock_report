@@ -461,6 +461,14 @@ class StockReportApp:
                 # Convert read quarters to quarter_metrics format
                 quarter_metrics = []
                 for q in row_data["quarters"]:
+                    # Filter out pre-2017 data
+                    hl = q.get("header_label", "")
+                    if hl:
+                        try:
+                            if int(hl[:4]) < 2017:
+                                continue
+                        except (ValueError, IndexError):
+                            pass
                     quarter_metrics.append({
                         "name": q.get("name", ticker),
                         "quarter_label": q["quarter_label"],
@@ -607,8 +615,16 @@ class StockReportApp:
         new_header_labels = {m.get("header_label") for m in metrics if m.get("header_label")}
         merged = list(metrics)
         for old_m in old_metrics:
-            if old_m.get("header_label") and old_m["header_label"] not in new_header_labels:
-                merged.append(old_m)
+            hl = old_m.get("header_label", "")
+            if not hl or hl in new_header_labels:
+                continue
+            # Filter out pre-2017 data
+            try:
+                if int(hl[:4]) < 2017:
+                    continue
+            except (ValueError, IndexError):
+                pass
+            merged.append(old_m)
 
         # Update info (price/shares from yfinance are latest)
         self._stock_data[ticker] = {
