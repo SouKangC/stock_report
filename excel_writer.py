@@ -321,13 +321,13 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
     # A: ticker
     cell_a = ws.cell(row=row, column=1, value=ticker)
     cell_a.number_format = "@"
-    cell_a.font = _BASE_FONT
+    cell_a.font = _BOLD_FONT
     cell_a.alignment = Alignment(vertical="center")
 
     # B: price
     cell_b = ws.cell(row=row, column=2, value=price)
     cell_b.number_format = "0.00"
-    cell_b.font = _BASE_FONT
+    cell_b.font = _BOLD_FONT
     cell_b.alignment = Alignment(horizontal="right", vertical="center")
 
     # C: shares (rounded to integer)
