@@ -1,7 +1,7 @@
 """Excel read/write module for US stock financial reports using openpyxl."""
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Border, Font, PatternFill, Alignment, Side
 from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
 
@@ -20,6 +20,9 @@ _RED_FONT = Font(name="微软雅黑", size=10, color="FFFF0000")
 # Quarter data font: same face/size but no explicit theme color (uses default black)
 _QDATA_FONT = Font(name="微软雅黑", size=10)
 _QDATA_BOLD_FONT = Font(name="微软雅黑", size=10, bold=True)
+
+# Bold bottom border for header row separation
+_HEADER_BOTTOM_BORDER = Border(bottom=Side(style="medium"))
 
 # Row heights matching reference file
 _HEADER_ROW_HEIGHT = 35.25
@@ -169,6 +172,12 @@ def write_headers(ws, num_quarters, date_str=None):
         # Set quarter column widths
         for offset, w in enumerate(QUARTER_WIDTHS):
             ws.column_dimensions[_col_letter(base + offset)].width = w
+
+    # Apply bold bottom border to entire header row
+    last_col = QUARTER_START_COL + num_quarters * QUARTER_SECTION_WIDTH - 1
+    for col in range(1, last_col + 1):
+        cell = ws.cell(row=1, column=col)
+        cell.border = _HEADER_BOTTOM_BORDER
 
 
 def set_quarter_header_labels(ws, quarter_labels):
