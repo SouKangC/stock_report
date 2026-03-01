@@ -508,31 +508,30 @@ class StockReportApp:
         ws = wb.active
         ws.title = "Sheet1"
 
-        # Build unified calendar quarter timeline across ALL stocks
-        all_quarter_labels = set()
+        # Determine max quarters across all stocks
+        max_q = 0
         for ticker, data in self._stock_data.items():
-            for m in data.get("quarter_metrics", []):
-                hl = self._format_header_label(m)
-                if hl:
-                    all_quarter_labels.add(hl)
+            metrics = data.get("quarter_metrics", [])
+            max_q = max(max_q, len(metrics))
+        if max_q == 0:
+            max_q = 1
 
-        # Sort newest-first (e.g. "2026Q1", "2025Q4", "2025Q3", ...)
-        def _quarter_sort_key(label):
-            try:
-                return (int(label[:4]), int(label[-1]))
-            except (ValueError, IndexError):
-                return (0, 0)
-        unified_quarters = sorted(all_quarter_labels, key=_quarter_sort_key, reverse=True)
-
-        num_q = len(unified_quarters) or 1
         date_str = self._get_date_str()
 
         # Write headers
-        excel_writer.write_headers(ws, num_q, date_str)
-        if unified_quarters:
-            excel_writer.set_quarter_header_labels(ws, unified_quarters)
+        excel_writer.write_headers(ws, max_q, date_str)
 
-        # Write each stock, aligned to the unified timeline
+        # Collect quarter labels for header row from the stock with most data
+        best_metrics = []
+        for ticker, data in self._stock_data.items():
+            metrics = data.get("quarter_metrics", [])
+            if len(metrics) > len(best_metrics):
+                best_metrics = metrics
+        if best_metrics:
+            header_labels = [self._format_header_label(m) for m in best_metrics]
+            excel_writer.set_quarter_header_labels(ws, header_labels)
+
+        # Write each stock
         row = 2
         for ticker in list(self._stock_data.keys()):
             data = self._stock_data[ticker]
@@ -540,46 +539,40 @@ class StockReportApp:
             metrics = data.get("quarter_metrics", [])
             price = info.get("price")
             shares = info.get("shares")
-
-            # Map header_label → metric for this stock
-            label_to_metric = {}
-            for m in metrics:
-                hl = self._format_header_label(m)
-                if hl:
-                    label_to_metric[hl] = m
-
-            # Build aligned metrics list matching unified column order
-            empty_metric = {
-                "name": ticker, "quarter_label": "", "header_label": "",
-                "profit": None, "revenue": None,
-                "profit_yoy": None, "profit_ttm": None,
-                "profit_ttm_yoy": None, "profit_ttm_qoq": None,
-                "revenue_yoy": None, "revenue_ttm": None,
-                "revenue_ttm_yoy": None, "revenue_ttm_qoq": None,
-                "profit_margin_ttm": None,
-            }
-            aligned = [label_to_metric.get(ql, empty_metric) for ql in unified_quarters]
-
-            excel_writer.write_stock_row(ws, row, ticker, price, shares, aligned, date_str)
+            excel_writer.write_stock_row(ws, row, ticker, price, shares, metrics, date_str)
             data["row"] = row
             row += 1
 
         excel_writer.save_workbook(wb, path)
         self.status_var.set(f"已保存 {len(self._stock_data)} 只股票 | {datetime.now().strftime('%H:%M:%S')}")
 
+    @staticmethod
+    def _date_to_quarter_label(d):
+        """Map a date to a calendar quarter label like '2025Q4'.
+
+        If the end date falls in the first month of a calendar quarter
+        (Jan, Apr, Jul, Oct), it belongs to the *previous* quarter.
+        E.g. NVDA's Jan 2026 quarter → '2025Q4' (not '2026Q1').
+        """
+        m = d.month
+        if m in (1, 4, 7, 10):
+            # First month of calendar quarter → previous quarter
+            if m == 1:
+                return f"{d.year - 1}Q4"
+            return f"{d.year}Q{(m - 1) // 3}"
+        return f"{d.year}Q{(m - 1) // 3 + 1}"
+
     def _format_header_label(self, metric):
         """Get the display header label like '2025Q4' for a quarter.
 
         Priority: header_label (from existing Excel) > computed from date > quarter_label.
         """
-        # header_label is the unique key like "2025Q4"
         hl = metric.get("header_label")
         if hl:
             return hl
         date = metric.get("date")
         if date and hasattr(date, "year"):
-            cal_q = (date.month - 1) // 3 + 1
-            return f"{date.year}Q{cal_q}"
+            return self._date_to_quarter_label(date)
         return metric.get("quarter_label", "")
 
     # -- Stock operations ----------------------------------------------------
@@ -629,8 +622,7 @@ class StockReportApp:
             if "header_label" not in m or not m.get("header_label"):
                 d = m.get("date")
                 if d and hasattr(d, "year"):
-                    cal_q = (d.month - 1) // 3 + 1
-                    m["header_label"] = f"{d.year}Q{cal_q}"
+                    m["header_label"] = self._date_to_quarter_label(d)
 
         # New metrics take priority; append old ones whose header_label is not in new data
         new_header_labels = {m.get("header_label") for m in metrics if m.get("header_label")}
