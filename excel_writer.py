@@ -392,9 +392,12 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         c.font = _QDATA_BOLD_FONT
         c.alignment = _qdata_align
 
-        # Offset 1: quarter label (use header_label to match header row)
-        c = ws.cell(row=row, column=base + 1,
-                    value=qm.get("header_label") or qm["quarter_label"])
+        # Offset 1: quarter label — keep MMDD date but use Q from header_label
+        qlabel = qm["quarter_label"]
+        hlabel = qm.get("header_label", "")
+        if hlabel and "Q" in hlabel and "Q" in qlabel:
+            qlabel = qlabel[:5] + hlabel[hlabel.index("Q") + 1:]
+        c = ws.cell(row=row, column=base + 1, value=qlabel)
         c.number_format = "@"
         c.font = _QDATA_FONT
         c.alignment = _qdata_align
