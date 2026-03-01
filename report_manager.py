@@ -1,0 +1,686 @@
+"""美股财务报表管理器 — Tkinter GUI main entry point."""
+
+import os
+import subprocess
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from datetime import datetime
+
+import data_fetcher
+import calculator
+import excel_writer
+
+DEFAULT_EXCEL = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "美股财务报表.xlsx")
+
+_COLORS = {
+    "bg": "#f5f6fa",
+    "header": "#2c3e50",
+    "header_text": "#ffffff",
+    "header_sub": "#94a3b8",
+    "accent": "#3498db",
+    "accent_hover": "#2980b9",
+    "accent_pressed": "#2471a3",
+    "danger": "#e74c3c",
+    "danger_hover": "#c0392b",
+    "danger_pressed": "#a93226",
+    "tree_heading": "#34495e",
+    "tree_stripe": "#f0f4f8",
+    "tree_select": "#3498db",
+    "status_bg": "#eef0f4",
+    "status_fg": "#636e72",
+    "secondary": "#dfe6e9",
+    "secondary_hover": "#c8d1d6",
+    "secondary_pressed": "#b2bec3",
+    "entry_focus": "#3498db",
+}
+
+_FONTS = {
+    "title": ("PingFang SC", 17, "bold"),
+    "body": ("PingFang SC", 13),
+    "heading": ("PingFang SC", 12, "bold"),
+    "small": ("PingFang SC", 11),
+}
+
+
+class ManualInputDialog(tk.Toplevel):
+    """Dialog for manually entering stock data when yfinance fails."""
+
+    def __init__(self, parent, ticker):
+        super().__init__(parent)
+        self.title(f"手动输入 - {ticker}")
+        self.ticker = ticker
+        self.result = None
+        self.transient(parent)
+        self.grab_set()
+        self.configure(bg=_COLORS["bg"])
+
+        # --- Dark header bar ---
+        header = ttk.Frame(self, style="Header.TFrame")
+        header.pack(fill="x")
+        header_inner = ttk.Frame(header, style="Header.TFrame", padding=(15, 10))
+        header_inner.pack(fill="x")
+        ttk.Label(header_inner, text=f"手动输入 — {ticker}",
+                  style="Header.TLabel").pack(side="left")
+
+        # --- Basic info ---
+        info_frame = ttk.LabelFrame(self, text="基本信息", padding=15)
+        info_frame.pack(fill="x", padx=15, pady=(10, 5))
+
+        ttk.Label(info_frame, text="公司名称:").grid(row=0, column=0, sticky="e", padx=5, pady=3)
+        self.name_var = tk.StringVar(value=ticker)
+        ttk.Entry(info_frame, textvariable=self.name_var, width=30).grid(row=0, column=1, padx=5, pady=3)
+
+        ttk.Label(info_frame, text="当前股价:").grid(row=1, column=0, sticky="e", padx=5, pady=3)
+        self.price_var = tk.StringVar()
+        ttk.Entry(info_frame, textvariable=self.price_var, width=30).grid(row=1, column=1, padx=5, pady=3)
+
+        ttk.Label(info_frame, text="流通股数(百万):").grid(row=2, column=0, sticky="e", padx=5, pady=3)
+        self.shares_var = tk.StringVar()
+        ttk.Entry(info_frame, textvariable=self.shares_var, width=30).grid(row=2, column=1, padx=5, pady=3)
+
+        # --- Quarterly data ---
+        q_frame = ttk.LabelFrame(self, text="季度数据", padding=15)
+        q_frame.pack(fill="both", expand=True, padx=15, pady=5)
+
+        # Scrollable frame for quarters
+        canvas = tk.Canvas(q_frame, height=200, bg=_COLORS["bg"],
+                           highlightthickness=0)
+        scrollbar = ttk.Scrollbar(q_frame, orient="vertical", command=canvas.yview)
+        self.scroll_frame = ttk.Frame(canvas)
+        self.scroll_frame.bind("<Configure>",
+                               lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Headers
+        ttk.Label(self.scroll_frame, text="季度标签", font=_FONTS["heading"]).grid(row=0, column=0, padx=5, pady=(0, 4))
+        ttk.Label(self.scroll_frame, text="净利润(百万)", font=_FONTS["heading"]).grid(row=0, column=1, padx=5, pady=(0, 4))
+        ttk.Label(self.scroll_frame, text="营业收入(百万)", font=_FONTS["heading"]).grid(row=0, column=2, padx=5, pady=(0, 4))
+
+        self.quarter_entries = []
+        now = datetime.now()
+        for i in range(8):
+            # Default quarter labels
+            year = now.year - i // 4
+            q_num = 4 - (i % 4)
+            label_default = f"{year}Q{q_num}"
+
+            label_var = tk.StringVar(value=label_default)
+            income_var = tk.StringVar()
+            rev_var = tk.StringVar()
+
+            row = i + 1
+            ttk.Entry(self.scroll_frame, textvariable=label_var, width=12).grid(row=row, column=0, padx=5, pady=2)
+            ttk.Entry(self.scroll_frame, textvariable=income_var, width=15).grid(row=row, column=1, padx=5, pady=2)
+            ttk.Entry(self.scroll_frame, textvariable=rev_var, width=15).grid(row=row, column=2, padx=5, pady=2)
+            self.quarter_entries.append((label_var, income_var, rev_var))
+
+        # --- Buttons ---
+        btn_frame = ttk.Frame(self, padding=15)
+        btn_frame.pack(fill="x")
+        ttk.Button(btn_frame, text="确认", style="Accent.TButton",
+                   command=self._on_confirm).pack(side="left", padx=20, expand=True)
+        ttk.Button(btn_frame, text="取消",
+                   command=self._on_cancel).pack(side="right", padx=20, expand=True)
+
+        # Size and center relative to parent (upper third)
+        dw, dh = 500, 540
+        px = parent.winfo_rootx() + (parent.winfo_width() - dw) // 2
+        py = parent.winfo_rooty() + (parent.winfo_height() - dh) // 3
+        self.geometry(f"{dw}x{dh}+{px}+{py}")
+        self.wait_window()
+
+    def _on_confirm(self):
+        try:
+            name = self.name_var.get().strip() or self.ticker
+            price = float(self.price_var.get()) if self.price_var.get().strip() else None
+            shares = float(self.shares_var.get()) if self.shares_var.get().strip() else None
+
+            quarters = []
+            for label_var, income_var, rev_var in self.quarter_entries:
+                label = label_var.get().strip()
+                income_str = income_var.get().strip()
+                rev_str = rev_var.get().strip()
+                if not label or (not income_str and not rev_str):
+                    continue
+                quarters.append({
+                    "date": datetime.now(),
+                    "net_income": float(income_str) * 1_000_000 if income_str else None,
+                    "revenue": float(rev_str) * 1_000_000 if rev_str else None,
+                    "quarter_label": label,
+                })
+
+            self.result = {
+                "info": {"name": name, "price": price, "shares": shares},
+                "quarters": quarters,
+            }
+            self.destroy()
+        except ValueError:
+            messagebox.showerror("输入错误", "请确保数值格式正确", parent=self)
+
+    def _on_cancel(self):
+        self.result = None
+        self.destroy()
+
+
+class StockReportApp:
+    """Main application window."""
+
+    def __init__(self, root):
+        self.root = root
+        self.root.title("美股财务报表管理器")
+
+        # Window size and position
+        w, h = 900, 620
+        self.root.geometry(f"{w}x{h}")
+        self.root.minsize(750, 520)
+        # Center on screen (upper third for optical center)
+        sx = self.root.winfo_screenwidth()
+        sy = self.root.winfo_screenheight()
+        x = (sx - w) // 2
+        y = (sy - h) // 3
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+
+        self.root.configure(bg=_COLORS["bg"])
+        self.excel_path = tk.StringVar(value=DEFAULT_EXCEL)
+        self._stock_data = {}  # ticker -> {info, quarter_metrics}
+
+        self._setup_theme()
+        self._build_ui()
+        self._load_from_excel()
+
+    def _setup_theme(self):
+        style = ttk.Style()
+        style.theme_use("clam")
+
+        # Window background
+        style.configure(".", background=_COLORS["bg"], font=_FONTS["body"])
+
+        # Header bar
+        style.configure("Header.TFrame", background=_COLORS["header"])
+        style.configure("Header.TLabel", background=_COLORS["header"],
+                        foreground=_COLORS["header_text"], font=_FONTS["title"])
+        style.configure("HeaderSub.TLabel", background=_COLORS["header"],
+                        foreground=_COLORS["header_sub"], font=_FONTS["small"])
+
+        # Accent button (blue — primary actions)
+        style.configure("Accent.TButton", background=_COLORS["accent"],
+                        foreground="#ffffff", font=_FONTS["body"], padding=(12, 4))
+        style.map("Accent.TButton",
+                  background=[("active", _COLORS["accent_hover"]),
+                              ("pressed", _COLORS["accent_pressed"])])
+
+        # Danger button (red — delete)
+        style.configure("Danger.TButton", background=_COLORS["danger"],
+                        foreground="#ffffff", font=_FONTS["body"], padding=(12, 4))
+        style.map("Danger.TButton",
+                  background=[("active", _COLORS["danger_hover"]),
+                              ("pressed", _COLORS["danger_pressed"])])
+
+        # Secondary button (gray — default)
+        style.configure("TButton", background=_COLORS["secondary"],
+                        font=_FONTS["body"], padding=(12, 4))
+        style.map("TButton",
+                  background=[("active", _COLORS["secondary_hover"]),
+                              ("pressed", _COLORS["secondary_pressed"])])
+
+        # Treeview
+        style.configure("Treeview", rowheight=32, font=_FONTS["body"],
+                        background="#ffffff", fieldbackground="#ffffff",
+                        borderwidth=0)
+        style.configure("Treeview.Heading", background=_COLORS["tree_heading"],
+                        foreground="#ffffff", font=_FONTS["heading"],
+                        padding=(8, 4))
+        style.map("Treeview.Heading",
+                  background=[("active", _COLORS["header"])])
+        style.map("Treeview",
+                  background=[("selected", _COLORS["tree_select"])],
+                  foreground=[("selected", "#ffffff")])
+
+        # Entry
+        style.configure("TEntry", padding=4)
+        style.map("TEntry",
+                  bordercolor=[("focus", _COLORS["entry_focus"])])
+
+        # Status bar
+        style.configure("Status.TLabel", background=_COLORS["status_bg"],
+                        foreground=_COLORS["status_fg"], font=_FONTS["small"],
+                        padding=(8, 4))
+
+        # LabelFrame
+        style.configure("TLabelframe", background=_COLORS["bg"])
+        style.configure("TLabelframe.Label", background=_COLORS["bg"],
+                        font=_FONTS["heading"])
+
+        # Separator
+        style.configure("TSeparator", background="#d1d8e0")
+
+    def _build_ui(self):
+        # --- Dark header bar ---
+        header = ttk.Frame(self.root, style="Header.TFrame")
+        header.pack(fill="x")
+        header_inner = ttk.Frame(header, style="Header.TFrame", padding=(20, 12))
+        header_inner.pack(fill="x")
+        ttk.Label(header_inner, text="美股财务报表管理器",
+                  style="Header.TLabel").pack(side="left")
+        ttk.Label(header_inner, text="Stock Financial Report Manager",
+                  style="HeaderSub.TLabel").pack(side="left", padx=(12, 0))
+
+        # --- Input area ---
+        ttk.Separator(self.root, orient="horizontal").pack(fill="x")
+        top = ttk.Frame(self.root, padding=(20, 12))
+        top.pack(fill="x")
+
+        ttk.Label(top, text="股票代码:").pack(side="left", padx=(0, 4))
+        self.ticker_entry = ttk.Entry(top, width=10)
+        self.ticker_entry.pack(side="left", padx=2)
+        self.ticker_entry.bind("<Return>", lambda e: self._add_stock())
+        ttk.Button(top, text="添加", style="Accent.TButton",
+                   command=self._add_stock).pack(side="left", padx=(8, 0))
+
+        ttk.Separator(top, orient="vertical").pack(side="left", fill="y",
+                                                    padx=16, pady=2)
+
+        ttk.Label(top, text="Excel路径:").pack(side="left", padx=(0, 4))
+        path_entry = ttk.Entry(top, textvariable=self.excel_path, width=28)
+        path_entry.pack(side="left", padx=2)
+        ttk.Button(top, text="...", width=3,
+                   command=self._browse_excel).pack(side="left")
+
+        # --- Treeview ---
+        ttk.Separator(self.root, orient="horizontal").pack(fill="x")
+        tree_frame = ttk.Frame(self.root, padding=(20, 10))
+        tree_frame.pack(fill="both", expand=True)
+
+        columns = ("code", "name", "latest_q", "status")
+        self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings",
+                                 selectmode="browse")
+        self.tree.heading("code", text="代码")
+        self.tree.heading("name", text="名称")
+        self.tree.heading("latest_q", text="最新季度")
+        self.tree.heading("status", text="状态")
+        self.tree.column("code", width=90, anchor="center")
+        self.tree.column("name", width=240)
+        self.tree.column("latest_q", width=110, anchor="center")
+        self.tree.column("status", width=130, anchor="center")
+
+        # Zebra stripes via tag configuration
+        self.tree.tag_configure("stripe", background=_COLORS["tree_stripe"])
+
+        scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # --- Button bar ---
+        ttk.Separator(self.root, orient="horizontal").pack(fill="x")
+        btn_frame = ttk.Frame(self.root, padding=(20, 10))
+        btn_frame.pack(fill="x")
+
+        ttk.Button(btn_frame, text="刷新全部",
+                   command=self._refresh_all).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_frame, text="手动编辑",
+                   command=self._manual_edit).pack(side="left", padx=6)
+        ttk.Button(btn_frame, text="删除", style="Danger.TButton",
+                   command=self._delete_stock).pack(side="left", padx=6)
+        ttk.Button(btn_frame, text="导出Excel", style="Accent.TButton",
+                   command=self._export_excel).pack(side="right", padx=0)
+        ttk.Button(btn_frame, text="查看报表",
+                   command=self._open_excel).pack(side="right", padx=(0, 6))
+
+        # --- Status bar ---
+        self.status_var = tk.StringVar(value="就绪")
+        status_bar = ttk.Label(self.root, textvariable=self.status_var,
+                               style="Status.TLabel", anchor="w")
+        status_bar.pack(fill="x", side="bottom")
+
+    def _restripe(self):
+        """Re-apply zebra stripe tags to all treeview rows."""
+        for i, iid in enumerate(self.tree.get_children()):
+            tags = ("stripe",) if i % 2 == 1 else ()
+            self.tree.item(iid, tags=tags)
+
+    # -- Excel I/O -----------------------------------------------------------
+
+    def _get_date_str(self):
+        return datetime.now().strftime("%y%m%d")
+
+    def _load_from_excel(self):
+        """Load existing stocks and ALL their quarterly data from the Excel file."""
+        path = self.excel_path.get()
+        if not os.path.exists(path):
+            self.status_var.set("Excel文件不存在，将在添加第一只股票时创建")
+            return
+
+        try:
+            wb, ws = excel_writer.load_or_create(path)
+            stocks = excel_writer.read_existing_stocks(ws)
+            for ticker, row_num in stocks.items():
+                row_data = excel_writer.read_stock_row(ws, row_num)
+                # Convert read quarters to quarter_metrics format
+                quarter_metrics = []
+                for q in row_data["quarters"]:
+                    quarter_metrics.append({
+                        "name": q.get("name", ticker),
+                        "quarter_label": q["quarter_label"],
+                        "profit": q["profit"],
+                        "revenue": q["revenue"],
+                        # Computed fields are None — formulas will be regenerated
+                        "profit_yoy": None, "profit_ttm": None,
+                        "profit_ttm_yoy": None, "profit_ttm_qoq": None,
+                        "revenue_yoy": None, "revenue_ttm": None,
+                        "revenue_ttm_yoy": None, "revenue_ttm_qoq": None,
+                        "profit_margin_ttm": None,
+                    })
+                self._stock_data[ticker] = {
+                    "info": {
+                        "name": row_data["name"],
+                        "price": row_data["price"],
+                        "shares": row_data["shares"],
+                    },
+                    "quarter_metrics": quarter_metrics,
+                }
+                name = row_data["name"] or ticker
+                latest_q = quarter_metrics[0]["quarter_label"] if quarter_metrics else "-"
+                self.tree.insert("", "end", iid=ticker,
+                                 values=(ticker, name, latest_q, "已加载"))
+            self._restripe()
+            self.status_var.set(f"已加载 {len(stocks)} 只股票 ({len(quarter_metrics) if stocks else 0} 季度) | {path}")
+        except Exception as e:
+            self.status_var.set(f"加载失败: {e}")
+
+    def _save_all_to_excel(self):
+        """Rebuild and save the entire Excel file from in-memory data."""
+        path = self.excel_path.get()
+        # Always create fresh workbook to avoid stale data
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Sheet1"
+
+        # Determine max quarters across all stocks
+        max_q = 0
+        for ticker, data in self._stock_data.items():
+            metrics = data.get("quarter_metrics", [])
+            max_q = max(max_q, len(metrics))
+        if max_q == 0:
+            max_q = 1
+
+        date_str = self._get_date_str()
+
+        # Write headers
+        excel_writer.write_headers(ws, max_q, date_str)
+
+        # Collect quarter labels for header row from the stock with most data
+        best_metrics = []
+        for ticker, data in self._stock_data.items():
+            metrics = data.get("quarter_metrics", [])
+            if len(metrics) > len(best_metrics):
+                best_metrics = metrics
+        if best_metrics:
+            header_labels = [self._format_header_label(m) for m in best_metrics]
+            excel_writer.set_quarter_header_labels(ws, header_labels)
+
+        # Write each stock
+        row = 2
+        for ticker in list(self._stock_data.keys()):
+            data = self._stock_data[ticker]
+            info = data.get("info", {})
+            metrics = data.get("quarter_metrics", [])
+            price = info.get("price")
+            shares = info.get("shares")
+            excel_writer.write_stock_row(ws, row, ticker, price, shares, metrics, date_str)
+            data["row"] = row
+            row += 1
+
+        excel_writer.save_workbook(wb, path)
+        self.status_var.set(f"已保存 {len(self._stock_data)} 只股票 | {datetime.now().strftime('%H:%M:%S')}")
+
+    def _format_header_label(self, metric):
+        """Get the display header label like '2025Q4' for a quarter.
+
+        Priority: header_label (from existing Excel) > computed from date > quarter_label.
+        """
+        # header_label is the unique key like "2025Q4"
+        hl = metric.get("header_label")
+        if hl:
+            return hl
+        date = metric.get("date")
+        if date and hasattr(date, "year"):
+            cal_q = (date.month - 1) // 3 + 1
+            return f"{date.year}Q{cal_q}"
+        return metric.get("quarter_label", "")
+
+    # -- Stock operations ----------------------------------------------------
+
+    def _add_stock(self):
+        ticker = self.ticker_entry.get().strip().upper()
+        if not ticker:
+            return
+        if ticker in self._stock_data and self._stock_data[ticker].get("quarter_metrics"):
+            messagebox.showinfo("提示", f"{ticker} 已存在")
+            return
+
+        self.ticker_entry.delete(0, "end")
+        self.status_var.set(f"正在获取 {ticker} 数据...")
+
+        def fetch():
+            info = data_fetcher.fetch_stock_info(ticker)
+            quarters = data_fetcher.fetch_quarterly_financials(ticker)
+
+            if info is None or quarters is None:
+                # Fetch failed → prompt manual input on GUI thread
+                self.root.after(0, lambda: self._handle_fetch_failure(ticker))
+                return
+
+            metrics = calculator.build_quarter_metrics(quarters, ticker)
+            self.root.after(0, lambda: self._on_fetch_success(ticker, info, metrics, quarters))
+
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def _on_fetch_success(self, ticker, info, metrics, quarters):
+        """Called on GUI thread after successful data fetch.
+
+        Merges new yfinance data with existing historical data:
+        - New quarters from yfinance overwrite or prepend
+        - Old quarters not in yfinance are preserved
+        """
+        # Store quarter date info in metrics for header label generation
+        for m, q in zip(metrics, quarters):
+            m["date"] = q["date"]
+
+        # Merge with existing data using header_label (e.g. "2025Q4") as unique key
+        existing = self._stock_data.get(ticker, {})
+        old_metrics = existing.get("quarter_metrics", [])
+
+        # Generate header_labels for new metrics from their dates
+        for m in metrics:
+            if "header_label" not in m or not m.get("header_label"):
+                d = m.get("date")
+                if d and hasattr(d, "year"):
+                    cal_q = (d.month - 1) // 3 + 1
+                    m["header_label"] = f"{d.year}Q{cal_q}"
+
+        # New metrics take priority; append old ones whose header_label is not in new data
+        new_header_labels = {m.get("header_label") for m in metrics if m.get("header_label")}
+        merged = list(metrics)
+        for old_m in old_metrics:
+            if old_m.get("header_label") and old_m["header_label"] not in new_header_labels:
+                merged.append(old_m)
+
+        # Update info (price/shares from yfinance are latest)
+        self._stock_data[ticker] = {
+            "info": info,
+            "quarter_metrics": merged,
+        }
+
+        name = info.get("name", ticker)
+        latest_q = merged[0]["quarter_label"] if merged else "-"
+        num_q = len(merged)
+
+        if self.tree.exists(ticker):
+            self.tree.item(ticker, values=(ticker, name, latest_q, f"✓ {num_q}季度"))
+        else:
+            self.tree.insert("", "end", iid=ticker,
+                             values=(ticker, name, latest_q, f"✓ {num_q}季度"))
+        self._restripe()
+
+        self._save_all_to_excel()
+
+    def _handle_fetch_failure(self, ticker):
+        """Open manual input dialog when auto-fetch fails."""
+        self.status_var.set(f"{ticker} 自动获取失败，请手动输入")
+        dlg = ManualInputDialog(self.root, ticker)
+        if dlg.result is None:
+            self.status_var.set("已取消")
+            return
+
+        info = dlg.result["info"]
+        quarters = dlg.result["quarters"]
+        metrics = calculator.build_quarter_metrics(quarters, ticker)
+
+        self._stock_data[ticker] = {
+            "info": info,
+            "quarter_metrics": metrics,
+        }
+
+        name = info.get("name", ticker)
+        latest_q = metrics[0]["quarter_label"] if metrics else "-"
+
+        if self.tree.exists(ticker):
+            self.tree.item(ticker, values=(ticker, name, latest_q, "✎ 手动输入"))
+        else:
+            self.tree.insert("", "end", iid=ticker,
+                             values=(ticker, name, latest_q, "✎ 手动输入"))
+        self._restripe()
+
+        self._save_all_to_excel()
+
+    def _refresh_all(self):
+        """Refresh all stocks in background threads."""
+        tickers = list(self._stock_data.keys())
+        if not tickers:
+            self.status_var.set("没有股票需要刷新")
+            return
+
+        self.status_var.set(f"正在刷新 {len(tickers)} 只股票...")
+        total = len(tickers)
+        done = {"count": 0}
+
+        def fetch_one(t):
+            info = data_fetcher.fetch_stock_info(t)
+            quarters = data_fetcher.fetch_quarterly_financials(t)
+            if info and quarters:
+                metrics = calculator.build_quarter_metrics(quarters, t)
+                for m, q in zip(metrics, quarters):
+                    m["date"] = q["date"]
+                self.root.after(0, lambda: self._on_fetch_success(t, info, metrics, quarters))
+            else:
+                self.root.after(0, lambda: self._mark_fetch_failed(t))
+
+            done["count"] += 1
+            if done["count"] == total:
+                self.root.after(0, lambda: self._save_all_to_excel())
+
+        for t in tickers:
+            threading.Thread(target=fetch_one, args=(t,), daemon=True).start()
+
+    def _mark_fetch_failed(self, ticker):
+        if self.tree.exists(ticker):
+            vals = list(self.tree.item(ticker, "values"))
+            vals[3] = "✗ 获取失败"
+            self.tree.item(ticker, values=vals)
+
+    def _manual_edit(self):
+        """Edit the selected stock manually."""
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("提示", "请先选中一只股票")
+            return
+
+        ticker = sel[0]
+        dlg = ManualInputDialog(self.root, ticker)
+        if dlg.result is None:
+            return
+
+        info = dlg.result["info"]
+        quarters = dlg.result["quarters"]
+        metrics = calculator.build_quarter_metrics(quarters, ticker)
+
+        # Merge with existing data
+        existing = self._stock_data.get(ticker, {})
+        if info.get("price") is not None:
+            existing.setdefault("info", {}).update({k: v for k, v in info.items() if v is not None})
+        if metrics:
+            existing["quarter_metrics"] = metrics
+
+        self._stock_data[ticker] = existing
+
+        name = existing.get("info", {}).get("name", ticker)
+        latest_q = metrics[0]["quarter_label"] if metrics else "-"
+        self.tree.item(ticker, values=(ticker, name, latest_q, "✎ 已编辑"))
+        self._save_all_to_excel()
+
+    def _delete_stock(self):
+        """Delete the selected stock."""
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("提示", "请先选中一只股票")
+            return
+
+        ticker = sel[0]
+        if not messagebox.askyesno("确认删除", f"确定要删除 {ticker} 吗?"):
+            return
+
+        self.tree.delete(ticker)
+        self._restripe()
+        self._stock_data.pop(ticker, None)
+        self._save_all_to_excel()
+
+    def _export_excel(self):
+        """Same as save, but let user pick a different path."""
+        path = filedialog.asksaveasfilename(
+            defaultextension=".xlsx",
+            filetypes=[("Excel files", "*.xlsx")],
+            initialfile="美股财务报表.xlsx",
+        )
+        if not path:
+            return
+        old_path = self.excel_path.get()
+        self.excel_path.set(path)
+        self._save_all_to_excel()
+        self.excel_path.set(old_path)
+        self.status_var.set(f"已导出到: {path}")
+
+    def _open_excel(self):
+        """Open the saved Excel file with the system default application."""
+        path = self.excel_path.get()
+        if not os.path.exists(path):
+            messagebox.showinfo("提示", "Excel文件不存在，请先添加股票")
+            return
+        subprocess.Popen(["open", path])
+
+    def _browse_excel(self):
+        path = filedialog.askopenfilename(
+            filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")])
+        if path:
+            self.excel_path.set(path)
+            # Reload from new file
+            for item in self.tree.get_children():
+                self.tree.delete(item)
+            self._stock_data.clear()
+            self._load_from_excel()
+
+
+def main():
+    root = tk.Tk()
+    StockReportApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
