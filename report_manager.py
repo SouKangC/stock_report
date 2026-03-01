@@ -464,6 +464,7 @@ class StockReportApp:
                     quarter_metrics.append({
                         "name": q.get("name", ticker),
                         "quarter_label": q["quarter_label"],
+                        "header_label": q.get("header_label"),
                         "profit": q["profit"],
                         "revenue": q["revenue"],
                         # Computed fields are None — formulas will be regenerated
