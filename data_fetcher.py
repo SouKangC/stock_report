@@ -235,6 +235,8 @@ def _fetch_quarterly_yfinance(symbol):
                 revenue = None
 
             dt = col_date.to_pydatetime() if hasattr(col_date, "to_pydatetime") else col_date
+            if dt.year < 2017:
+                continue
             label = determine_quarter_label(dt, fiscal_month)
             results.append({
                 "date": dt,
@@ -433,6 +435,9 @@ def fetch_quarterly_financials(symbol):
                 end_date = prev.replace(day=calendar.monthrange(prev.year, prev.month)[1])
             else:
                 end_date = raw_dt.replace(day=calendar.monthrange(raw_dt.year, raw_dt.month)[1])
+
+            if end_date.year < 2017:
+                continue
 
             net_income = ni_entry["val"] if ni_entry else None
             revenue = rev_entry["val"] if rev_entry else None
