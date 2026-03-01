@@ -392,8 +392,9 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         c.font = _QDATA_BOLD_FONT
         c.alignment = _qdata_align
 
-        # Offset 1: quarter label
-        c = ws.cell(row=row, column=base + 1, value=qm["quarter_label"])
+        # Offset 1: quarter label (use header_label to match header row)
+        c = ws.cell(row=row, column=base + 1,
+                    value=qm.get("header_label") or qm["quarter_label"])
         c.number_format = "@"
         c.font = _QDATA_FONT
         c.alignment = _qdata_align
