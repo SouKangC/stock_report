@@ -508,30 +508,31 @@ class StockReportApp:
         ws = wb.active
         ws.title = "Sheet1"
 
-        # Determine max quarters across all stocks
-        max_q = 0
+        # Build unified calendar quarter timeline across ALL stocks
+        all_quarter_labels = set()
         for ticker, data in self._stock_data.items():
-            metrics = data.get("quarter_metrics", [])
-            max_q = max(max_q, len(metrics))
-        if max_q == 0:
-            max_q = 1
+            for m in data.get("quarter_metrics", []):
+                hl = self._format_header_label(m)
+                if hl:
+                    all_quarter_labels.add(hl)
 
+        # Sort newest-first (e.g. "2026Q1", "2025Q4", "2025Q3", ...)
+        def _quarter_sort_key(label):
+            try:
+                return (int(label[:4]), int(label[-1]))
+            except (ValueError, IndexError):
+                return (0, 0)
+        unified_quarters = sorted(all_quarter_labels, key=_quarter_sort_key, reverse=True)
+
+        num_q = len(unified_quarters) or 1
         date_str = self._get_date_str()
 
         # Write headers
-        excel_writer.write_headers(ws, max_q, date_str)
+        excel_writer.write_headers(ws, num_q, date_str)
+        if unified_quarters:
+            excel_writer.set_quarter_header_labels(ws, unified_quarters)
 
-        # Collect quarter labels for header row from the stock with most data
-        best_metrics = []
-        for ticker, data in self._stock_data.items():
-            metrics = data.get("quarter_metrics", [])
-            if len(metrics) > len(best_metrics):
-                best_metrics = metrics
-        if best_metrics:
-            header_labels = [self._format_header_label(m) for m in best_metrics]
-            excel_writer.set_quarter_header_labels(ws, header_labels)
-
-        # Write each stock
+        # Write each stock, aligned to the unified timeline
         row = 2
         for ticker in list(self._stock_data.keys()):
             data = self._stock_data[ticker]
@@ -539,7 +540,27 @@ class StockReportApp:
             metrics = data.get("quarter_metrics", [])
             price = info.get("price")
             shares = info.get("shares")
-            excel_writer.write_stock_row(ws, row, ticker, price, shares, metrics, date_str)
+
+            # Map header_label → metric for this stock
+            label_to_metric = {}
+            for m in metrics:
+                hl = self._format_header_label(m)
+                if hl:
+                    label_to_metric[hl] = m
+
+            # Build aligned metrics list matching unified column order
+            empty_metric = {
+                "name": ticker, "quarter_label": "", "header_label": "",
+                "profit": None, "revenue": None,
+                "profit_yoy": None, "profit_ttm": None,
+                "profit_ttm_yoy": None, "profit_ttm_qoq": None,
+                "revenue_yoy": None, "revenue_ttm": None,
+                "revenue_ttm_yoy": None, "revenue_ttm_qoq": None,
+                "profit_margin_ttm": None,
+            }
+            aligned = [label_to_metric.get(ql, empty_metric) for ql in unified_quarters]
+
+            excel_writer.write_stock_row(ws, row, ticker, price, shares, aligned, date_str)
             data["row"] = row
             row += 1
 
