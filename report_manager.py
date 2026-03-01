@@ -80,56 +80,34 @@ class ManualInputDialog(tk.Toplevel):
         self.shares_var = tk.StringVar()
         ttk.Entry(info_frame, textvariable=self.shares_var, width=30).grid(row=2, column=1, padx=5, pady=3)
 
-        # --- Quarterly data (Text widget for reliable macOS scrolling) ---
-        q_frame = ttk.LabelFrame(self, text="季度数据", padding=10)
+        # --- Quarterly data (Treeview — native scrolling on macOS & Windows) ---
+        q_frame = ttk.LabelFrame(self, text="季度数据 (双击单元格编辑)", padding=10)
         q_frame.pack(fill="both", expand=True, padx=15, pady=5)
 
-        # Header row (fixed, outside scrollable area)
-        hdr = ttk.Frame(q_frame)
-        hdr.pack(fill="x", pady=(0, 4))
-        ttk.Label(hdr, text="季度标签", font=_FONTS["heading"], width=12,
-                  anchor="center").pack(side="left", padx=5)
-        ttk.Label(hdr, text="净利润(百万)", font=_FONTS["heading"], width=15,
-                  anchor="center").pack(side="left", padx=5)
-        ttk.Label(hdr, text="营业收入(百万)", font=_FONTS["heading"], width=15,
-                  anchor="center").pack(side="left", padx=5)
+        q_cols = ("quarter", "income", "revenue")
+        self.q_tree = ttk.Treeview(q_frame, columns=q_cols, show="headings",
+                                   height=8, selectmode="browse")
+        self.q_tree.heading("quarter", text="季度标签")
+        self.q_tree.heading("income", text="净利润(百万)")
+        self.q_tree.heading("revenue", text="营业收入(百万)")
+        self.q_tree.column("quarter", width=120, anchor="center")
+        self.q_tree.column("income", width=150, anchor="center")
+        self.q_tree.column("revenue", width=150, anchor="center")
 
-        # Scrollable Text widget with embedded Entry rows
-        txt_frame = ttk.Frame(q_frame)
-        txt_frame.pack(fill="both", expand=True)
-        scrollbar = ttk.Scrollbar(txt_frame, orient="vertical")
-        self._quarter_text = tk.Text(
-            txt_frame, height=6, wrap="none", cursor="arrow",
-            bg=_COLORS["bg"], relief="flat", borderwidth=0,
-            yscrollcommand=scrollbar.set,
-        )
-        scrollbar.config(command=self._quarter_text.yview)
-        self._quarter_text.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        q_scroll = ttk.Scrollbar(q_frame, orient="vertical", command=self.q_tree.yview)
+        self.q_tree.configure(yscrollcommand=q_scroll.set)
+        self.q_tree.pack(side="left", fill="both", expand=True)
+        q_scroll.pack(side="right", fill="y")
 
-        self.quarter_entries = []
         now = datetime.now()
         for i in range(8):
             year = now.year - i // 4
             q_num = 4 - (i % 4)
-            label_default = f"{year}Q{q_num}"
+            self.q_tree.insert("", "end", values=(f"{year}Q{q_num}", "", ""))
 
-            label_var = tk.StringVar(value=label_default)
-            income_var = tk.StringVar()
-            rev_var = tk.StringVar()
-
-            row_frame = ttk.Frame(self._quarter_text)
-            ttk.Entry(row_frame, textvariable=label_var, width=12).pack(side="left", padx=5, pady=2)
-            ttk.Entry(row_frame, textvariable=income_var, width=15).pack(side="left", padx=5, pady=2)
-            ttk.Entry(row_frame, textvariable=rev_var, width=15).pack(side="left", padx=5, pady=2)
-
-            self._quarter_text.window_create("end", window=row_frame)
-            if i < 7:
-                self._quarter_text.insert("end", "\n")
-            self.quarter_entries.append((label_var, income_var, rev_var))
-
-        # Make Text read-only (entries inside remain editable)
-        self._quarter_text.configure(state="disabled")
+        # Double-click to edit a cell
+        self._edit_widget = None
+        self.q_tree.bind("<Double-1>", self._on_tree_double_click)
 
         # --- Buttons ---
         btn_frame = ttk.Frame(self, padding=(15, 12))
@@ -146,17 +124,119 @@ class ManualInputDialog(tk.Toplevel):
         self.geometry(f"{dw}x{dh}+{px}+{py}")
         self.wait_window()
 
+    # -- Treeview inline editing -----------------------------------------------
+
+    def _on_tree_double_click(self, event):
+        """Place an Entry over the double-clicked Treeview cell."""
+        # Commit any previous edit
+        self._commit_edit()
+
+        row_id = self.q_tree.identify_row(event.y)
+        col_id = self.q_tree.identify_column(event.x)
+        if not row_id or not col_id:
+            return
+
+        # col_id is "#1", "#2", "#3" → index 0, 1, 2
+        col_index = int(col_id.replace("#", "")) - 1
+        col_key = ("quarter", "income", "revenue")[col_index]
+
+        # Get cell bounding box
+        bbox = self.q_tree.bbox(row_id, col_key)
+        if not bbox:
+            return
+        x, y, w, h = bbox
+
+        current_val = self.q_tree.item(row_id, "values")[col_index]
+
+        entry = ttk.Entry(self.q_tree, width=w // 8)
+        entry.insert(0, current_val)
+        entry.select_range(0, "end")
+        entry.place(x=x, y=y, width=w, height=h)
+        entry.focus_set()
+
+        self._edit_widget = entry
+        self._edit_row = row_id
+        self._edit_col = col_index
+
+        entry.bind("<Return>", lambda e: self._commit_edit())
+        entry.bind("<Tab>", lambda e: self._tab_to_next(e))
+        entry.bind("<Escape>", lambda e: self._cancel_edit())
+        entry.bind("<FocusOut>", lambda e: self._commit_edit())
+
+    def _commit_edit(self):
+        """Save the Entry value back into the Treeview cell."""
+        if self._edit_widget is None:
+            return
+        new_val = self._edit_widget.get()
+        values = list(self.q_tree.item(self._edit_row, "values"))
+        values[self._edit_col] = new_val
+        self.q_tree.item(self._edit_row, values=values)
+        self._edit_widget.destroy()
+        self._edit_widget = None
+
+    def _cancel_edit(self):
+        """Discard edit without saving."""
+        if self._edit_widget:
+            self._edit_widget.destroy()
+            self._edit_widget = None
+
+    def _tab_to_next(self, event):
+        """Move to the next cell on Tab."""
+        self._commit_edit()
+        row_id = self._edit_row if hasattr(self, "_edit_row") else None
+        col_index = self._edit_col if hasattr(self, "_edit_col") else 0
+        if row_id is None:
+            return "break"
+
+        # Advance column, wrap to next row
+        col_index += 1
+        if col_index > 2:
+            col_index = 0
+            next_row = self.q_tree.next(row_id)
+            if next_row:
+                row_id = next_row
+            else:
+                return "break"
+
+        # Simulate double-click on next cell
+        col_key = ("quarter", "income", "revenue")[col_index]
+        bbox = self.q_tree.bbox(row_id, col_key)
+        if not bbox:
+            return "break"
+        x, y, w, h = bbox
+
+        current_val = self.q_tree.item(row_id, "values")[col_index]
+        entry = ttk.Entry(self.q_tree, width=w // 8)
+        entry.insert(0, current_val)
+        entry.select_range(0, "end")
+        entry.place(x=x, y=y, width=w, height=h)
+        entry.focus_set()
+
+        self._edit_widget = entry
+        self._edit_row = row_id
+        self._edit_col = col_index
+
+        entry.bind("<Return>", lambda e: self._commit_edit())
+        entry.bind("<Tab>", lambda e: self._tab_to_next(e))
+        entry.bind("<Escape>", lambda e: self._cancel_edit())
+        entry.bind("<FocusOut>", lambda e: self._commit_edit())
+        return "break"
+
+    # -- Confirm / Cancel ---------------------------------------------------
+
     def _on_confirm(self):
+        self._commit_edit()  # save any in-progress edit
         try:
             name = self.name_var.get().strip() or self.ticker
             price = float(self.price_var.get()) if self.price_var.get().strip() else None
             shares = float(self.shares_var.get()) if self.shares_var.get().strip() else None
 
             quarters = []
-            for label_var, income_var, rev_var in self.quarter_entries:
-                label = label_var.get().strip()
-                income_str = income_var.get().strip()
-                rev_str = rev_var.get().strip()
+            for iid in self.q_tree.get_children():
+                vals = self.q_tree.item(iid, "values")
+                label = str(vals[0]).strip()
+                income_str = str(vals[1]).strip()
+                rev_str = str(vals[2]).strip()
                 if not label or (not income_str and not rev_str):
                     continue
                 quarters.append({
