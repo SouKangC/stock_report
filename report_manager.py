@@ -96,6 +96,12 @@ class ManualInputDialog(tk.Toplevel):
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+        # Enable mousewheel / trackpad scrolling
+        def _on_mousewheel(event):
+            canvas.yview_scroll(-event.delta, "units")
+        canvas.bind("<MouseWheel>", _on_mousewheel)
+        self.scroll_frame.bind("<MouseWheel>", _on_mousewheel)
+
         # Headers
         ttk.Label(self.scroll_frame, text="季度标签", font=_FONTS["heading"]).grid(row=0, column=0, padx=5, pady=(0, 4))
         ttk.Label(self.scroll_frame, text="净利润(百万)", font=_FONTS["heading"]).grid(row=0, column=1, padx=5, pady=(0, 4))
@@ -120,15 +126,15 @@ class ManualInputDialog(tk.Toplevel):
             self.quarter_entries.append((label_var, income_var, rev_var))
 
         # --- Buttons ---
-        btn_frame = ttk.Frame(self, padding=15)
-        btn_frame.pack(fill="x")
-        ttk.Button(btn_frame, text="确认", style="Accent.TButton",
-                   command=self._on_confirm).pack(side="left", padx=20, expand=True)
-        ttk.Button(btn_frame, text="取消",
-                   command=self._on_cancel).pack(side="right", padx=20, expand=True)
+        btn_frame = ttk.Frame(self, padding=(15, 12))
+        btn_frame.pack(fill="x", side="bottom")
+        ttk.Button(btn_frame, text="  确认  ", style="Accent.TButton",
+                   command=self._on_confirm).pack(side="left", padx=20, ipady=4, expand=True)
+        ttk.Button(btn_frame, text="  取消  ",
+                   command=self._on_cancel).pack(side="right", padx=20, ipady=4, expand=True)
 
         # Size and center relative to parent (upper third)
-        dw, dh = 500, 540
+        dw, dh = 500, 580
         px = parent.winfo_rootx() + (parent.winfo_width() - dw) // 2
         py = parent.winfo_rooty() + (parent.winfo_height() - dh) // 3
         self.geometry(f"{dw}x{dh}+{px}+{py}")
