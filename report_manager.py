@@ -81,34 +81,17 @@ class ManualInputDialog(tk.Toplevel):
         ttk.Entry(info_frame, textvariable=self.shares_var, width=30).grid(row=2, column=1, padx=5, pady=3)
 
         # --- Quarterly data ---
-        q_frame = ttk.LabelFrame(self, text="季度数据", padding=15)
+        q_frame = ttk.LabelFrame(self, text="季度数据", padding=10)
         q_frame.pack(fill="both", expand=True, padx=15, pady=5)
 
-        # Scrollable frame for quarters
-        canvas = tk.Canvas(q_frame, height=200, bg=_COLORS["bg"],
-                           highlightthickness=0)
-        scrollbar = ttk.Scrollbar(q_frame, orient="vertical", command=canvas.yview)
-        self.scroll_frame = ttk.Frame(canvas)
-        self.scroll_frame.bind("<Configure>",
-                               lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-
-        # Mousewheel handler for the canvas
-        def _on_mousewheel(event):
-            canvas.yview_scroll(-event.delta, "units")
-
         # Headers
-        ttk.Label(self.scroll_frame, text="季度标签", font=_FONTS["heading"]).grid(row=0, column=0, padx=5, pady=(0, 4))
-        ttk.Label(self.scroll_frame, text="净利润(百万)", font=_FONTS["heading"]).grid(row=0, column=1, padx=5, pady=(0, 4))
-        ttk.Label(self.scroll_frame, text="营业收入(百万)", font=_FONTS["heading"]).grid(row=0, column=2, padx=5, pady=(0, 4))
+        ttk.Label(q_frame, text="季度标签", font=_FONTS["heading"]).grid(row=0, column=0, padx=5, pady=(0, 4))
+        ttk.Label(q_frame, text="净利润(百万)", font=_FONTS["heading"]).grid(row=0, column=1, padx=5, pady=(0, 4))
+        ttk.Label(q_frame, text="营业收入(百万)", font=_FONTS["heading"]).grid(row=0, column=2, padx=5, pady=(0, 4))
 
         self.quarter_entries = []
         now = datetime.now()
         for i in range(8):
-            # Default quarter labels
             year = now.year - i // 4
             q_num = 4 - (i % 4)
             label_default = f"{year}Q{q_num}"
@@ -118,18 +101,10 @@ class ManualInputDialog(tk.Toplevel):
             rev_var = tk.StringVar()
 
             row = i + 1
-            ttk.Entry(self.scroll_frame, textvariable=label_var, width=12).grid(row=row, column=0, padx=5, pady=2)
-            ttk.Entry(self.scroll_frame, textvariable=income_var, width=15).grid(row=row, column=1, padx=5, pady=2)
-            ttk.Entry(self.scroll_frame, textvariable=rev_var, width=15).grid(row=row, column=2, padx=5, pady=2)
+            ttk.Entry(q_frame, textvariable=label_var, width=12).grid(row=row, column=0, padx=5, pady=2)
+            ttk.Entry(q_frame, textvariable=income_var, width=15).grid(row=row, column=1, padx=5, pady=2)
+            ttk.Entry(q_frame, textvariable=rev_var, width=15).grid(row=row, column=2, padx=5, pady=2)
             self.quarter_entries.append((label_var, income_var, rev_var))
-
-        # Bind mousewheel to canvas + every child widget recursively
-        def _bind_scroll(widget):
-            widget.bind("<MouseWheel>", _on_mousewheel)
-            for child in widget.winfo_children():
-                _bind_scroll(child)
-        _bind_scroll(canvas)
-        _bind_scroll(q_frame)
 
         # --- Buttons ---
         btn_frame = ttk.Frame(self, padding=(15, 12))
@@ -140,7 +115,7 @@ class ManualInputDialog(tk.Toplevel):
                    command=self._on_cancel).pack(side="right", padx=20, ipady=4, expand=True)
 
         # Size and center relative to parent (upper third)
-        dw, dh = 500, 580
+        dw, dh = 500, 560
         px = parent.winfo_rootx() + (parent.winfo_width() - dw) // 2
         py = parent.winfo_rooty() + (parent.winfo_height() - dh) // 3
         self.geometry(f"{dw}x{dh}+{px}+{py}")
