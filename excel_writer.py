@@ -2,6 +2,7 @@
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
 
 # ---------------------------------------------------------------------------
@@ -11,43 +12,55 @@ from openpyxl.utils import get_column_letter
 QUARTER_SECTION_WIDTH = 13
 QUARTER_START_COL = 8  # Column H (1-based)
 
+# Base font matching reference file: 微软雅黑, 10pt, theme=1 (dark text)
+_THEME_COLOR = Color(theme=1)
+_BASE_FONT = Font(name="微软雅黑", size=10, color=_THEME_COLOR)
+_BOLD_FONT = Font(name="微软雅黑", size=10, bold=True, color=_THEME_COLOR)
+_RED_FONT = Font(name="微软雅黑", size=10, color="FFFF0000")
+# Quarter data font: same face/size but no explicit theme color (uses default black)
+_QDATA_FONT = Font(name="微软雅黑", size=10)
+_QDATA_BOLD_FONT = Font(name="微软雅黑", size=10, bold=True)
+
+# Row heights matching reference file
+_HEADER_ROW_HEIGHT = 35.25
+_DATA_ROW_HEIGHT = 16.5
+
 # Snapshot area headers (columns A-G)
+# (header_text, number_format, bold, header_h_align, wrap_text)
 SNAPSHOT_HEADERS = [
-    ("代码", "@", True),
-    (None, "0.00", True),           # B header set dynamically with date
-    ("Share", '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)', False),
-    (" Market\nCap", '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)', False),
-    ("P/E\nNow", "0.00_);[Red]\\(0.00\\)", False),
-    ("市销率\nTTM", "0.00_);[Red]\\(0.00\\)", False),
-    ("市盈率\n上季", "0.00", False),
+    ("代码",       "@",                                                     True,  None,     False),
+    (None,         "0.00",                                                  True,  "right",  True),
+    ("Share",      '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)',          False, "right",  False),
+    (" Market\nCap", '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)',       False, "center", True),
+    ("P/E\nNow",   "0.00_);[Red]\\(0.00\\)",                               False, "center", True),
+    ("市销率\nTTM", "0.00_);[Red]\\(0.00\\)",                              False, "center", True),
+    ("市盈率\n上季", "0.00",                                                False, "right",  True),
 ]
 
 # Per-quarter section column definitions:
-# (header_text, number_format, bold, fill_key)
-# fill_key: None, "cyan", "green", "gold"
+# (header_text, number_format, bold, fill_key, header_h_align, wrap_text)
 QUARTER_COL_DEFS = [
-    ("名称",        "@",                            True,  None),
-    (None,          "@",                            False, None),    # label set dynamically
-    ("利润",        "#,##0_);[Red]\\(#,##0\\)",     True,  None),
-    ("同比\nRatio", "0.00%",                        False, "cyan"),
-    ("利润\nTTM",   "#,##0_);[Red]\\(#,##0\\)",     False, None),
-    ("同比\nRatio", "0.00%",                        False, "cyan"),
-    ("环比\nRatio", "0.00%",                        False, None),
-    ("营业收入\n",  "#,##0_);[Red]\\(#,##0\\)",     True,  None),
-    ("同比\nRatio", "0.00%",                        False, "green"),
-    ("营收\nTTM",   "#,##0_);[Red]\\(#,##0\\)",     False, None),
-    ("营收同比",    "0.00%",                        False, "green"),
-    ("营收环比",    "0.00%",                        False, None),
-    ("利润率\nTTM", "0.00%",                        False, "gold"),
+    ("名称",        "@",                            True,  None,    None,     False),
+    (None,          "@",                            False, None,    None,     True),
+    ("利润",        "#,##0_);[Red]\\(#,##0\\)",     True,  None,    "center", True),
+    ("同比\nRatio", "0.00%",                        False, "cyan",  "center", True),
+    ("利润\nTTM",   "#,##0_);[Red]\\(#,##0\\)",     False, None,    "center", True),
+    ("同比\nRatio", "0.00%",                        False, "cyan",  "center", True),
+    ("环比\nRatio", "0.00%",                        False, None,    "center", True),
+    ("营业收入\n",  "#,##0_);[Red]\\(#,##0\\)",     True,  None,    "center", True),
+    ("同比\nRatio", "0.00%",                        False, "green", "center", True),
+    ("营收\nTTM",   "#,##0_);[Red]\\(#,##0\\)",     False, None,    "center", True),
+    ("营收同比",    "0.00%",                        False, "green", "center", True),
+    ("营收环比",    "0.00%",                        False, None,    "center", True),
+    ("利润率\nTTM", "0.00%",                        False, "gold",  "center", True),
 ]
 
-SNAPSHOT_WIDTHS = [7.125, 9.375, 8.375, 11.0, 8.0, 8.0, 8.0]
+SNAPSHOT_WIDTHS = [7.125, 9.375, 8.375, 11.0, 8.0, 8.0, 7.875]
 QUARTER_WIDTHS = [7.0, 9.375, 8.625, 10.125, 9.75, 10.0, 9.75,
                   10.125, 9.375, 9.375, 8.625, 8.625, 8.625]
 
-# Theme-based fills (openpyxl supports theme colors via ColorChoice)
+# Theme-based fills
 def _make_theme_fill(theme, tint):
-    from openpyxl.styles.colors import Color
     return PatternFill(fill_type="solid", fgColor=Color(theme=theme, tint=tint))
 
 FILL_CYAN = _make_theme_fill(8, 0.7999816888943144)
@@ -60,7 +73,13 @@ FILL_LOOKUP = {
     "gold": FILL_GOLD,
 }
 
-RED_FONT = Font(color="FFFF0000")
+# Offsets within a quarter section whose data cells should be bold
+_BOLD_OFFSETS = frozenset(
+    i for i, (_, _, bold, *_rest) in enumerate(QUARTER_COL_DEFS) if bold
+)
+
+# Snapshot data cell alignment: B-G are right-aligned, A is left (default)
+_SNAP_DATA_ALIGNS = [None, "right", "right", "right", "right", "right", "right"]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -105,19 +124,21 @@ def write_headers(ws, num_quarters, date_str=None):
         num_quarters: number of quarter sections to write
         date_str: YYMMDD string for the Close column header (e.g. "260210")
     """
+    # Set header row height
+    ws.row_dimensions[1].height = _HEADER_ROW_HEIGHT
+
     # --- Snapshot area (A-G) ---
-    for i, (text, fmt, bold) in enumerate(SNAPSHOT_HEADERS):
+    for i, (text, fmt, bold, h_align, wrap) in enumerate(SNAPSHOT_HEADERS):
         col = i + 1
         cell = ws.cell(row=1, column=col)
         if i == 1:
-            # B column header includes date
             cell.value = f"Close\n{date_str}" if date_str else "Close"
         else:
             cell.value = text
         cell.number_format = fmt
-        if bold:
-            cell.font = Font(bold=True)
-        cell.alignment = Alignment(wrap_text=True)
+        cell.font = _BOLD_FONT if bold else _BASE_FONT
+        cell.alignment = Alignment(horizontal=h_align, vertical="center",
+                                   wrap_text=wrap or None)
 
     # Set snapshot column widths
     for i, w in enumerate(SNAPSHOT_WIDTHS):
@@ -126,21 +147,22 @@ def write_headers(ws, num_quarters, date_str=None):
     # --- Quarter sections ---
     for qi in range(num_quarters):
         base = _quarter_base_col(qi)
-        for offset, (text, fmt, bold, fill_key) in enumerate(QUARTER_COL_DEFS):
+        for offset, (text, fmt, bold, fill_key, h_align, wrap) in enumerate(QUARTER_COL_DEFS):
             col = base + offset
             cell = ws.cell(row=1, column=col)
             if offset == 1:
-                # Quarter label placeholder; set by write_stock_row per-row,
-                # but for header we leave it as a placeholder or set later.
-                cell.value = text  # will be None; caller sets via quarter data
+                cell.value = text  # placeholder; set later via set_quarter_header_labels
             else:
                 cell.value = text
             cell.number_format = fmt
-            if bold:
-                cell.font = Font(bold=True)
             if offset == 1:
-                cell.font = RED_FONT
-            cell.alignment = Alignment(wrap_text=True)
+                cell.font = _RED_FONT
+            elif bold:
+                cell.font = _BOLD_FONT
+            else:
+                cell.font = _BASE_FONT
+            cell.alignment = Alignment(horizontal=h_align, vertical="center",
+                                       wrap_text=wrap or None)
             if fill_key and fill_key in FILL_LOOKUP:
                 cell.fill = FILL_LOOKUP[fill_key]
 
@@ -160,7 +182,7 @@ def set_quarter_header_labels(ws, quarter_labels):
         cell = ws.cell(row=1, column=col)
         cell.value = label
         cell.number_format = "@"
-        cell.font = RED_FONT
+        cell.font = _RED_FONT
 
 
 def read_existing_stocks(ws):
@@ -179,6 +201,95 @@ def read_existing_stocks(ws):
         if val_str:
             stocks[val_str] = row
     return stocks
+
+
+def _is_quarter_label(val):
+    """Check if a cell value looks like a quarter label (MMDDQX format)."""
+    if not val or not isinstance(val, str):
+        return False
+    v = val.strip()
+    return (len(v) == 6 and v[4] == "Q" and v[:4].isdigit() and v[5].isdigit())
+
+
+def _find_quarter_sections(ws, row):
+    """Scan a data row to find all quarter section positions.
+
+    Returns list of (label_col, section_width, label_str) sorted by column.
+    Handles both 13-col and 11-col section layouts from the reference file.
+    """
+    sections = []
+    for col in range(QUARTER_START_COL, ws.max_column + 1):
+        val = ws.cell(row=row, column=col).value
+        if _is_quarter_label(val):
+            sections.append((col, val.strip()))
+
+    # Compute section widths from gaps between consecutive label columns
+    result = []
+    for i, (col, label) in enumerate(sections):
+        if i + 1 < len(sections):
+            # Gap between labels = section width (labels are at same offset)
+            width = sections[i + 1][0] - col
+        else:
+            # Last section: check header at offset +2 from label
+            # 13-col has '同比\nRatio' there; 11-col has '利润\nTTM'
+            check_val = ws.cell(row=1, column=col + 2).value
+            width = 13 if check_val and "同比" in str(check_val) else 11
+        result.append((col - 1, width, label))  # (base_col, width, label)
+
+    return result
+
+
+def read_stock_row(ws, row):
+    """Read a stock's full data from an existing row.
+
+    Handles both 13-col and 11-col quarter section layouts.
+    Returns dict with:
+        ticker, price, shares, name,
+        quarters: list of dicts (newest first) with quarter_label, profit, revenue
+    """
+    ticker = ws.cell(row=row, column=1).value
+    price = ws.cell(row=row, column=2).value
+    shares = ws.cell(row=row, column=3).value
+    name = ws.cell(row=row, column=QUARTER_START_COL).value or ticker
+
+    sections = _find_quarter_sections(ws, row)
+    quarters = []
+
+    for base_col, width, label in sections:
+        # Profit is always at offset 2 from base (col after label)
+        profit = ws.cell(row=row, column=base_col + 2).value
+        # Revenue offset depends on section width:
+        #   13-col: revenue at offset 7
+        #   11-col: revenue at offset 6
+        rev_offset = 7 if width == 13 else 6
+        revenue = ws.cell(row=row, column=base_col + rev_offset).value
+
+        # Skip formula strings
+        if isinstance(profit, str):
+            profit = None
+        if isinstance(revenue, str):
+            revenue = None
+
+        # Read header label (e.g. "2025Q4") for unique identification
+        header_label = ws.cell(row=1, column=base_col + 1).value
+        if header_label:
+            header_label = str(header_label).strip()
+
+        quarters.append({
+            "name": name,
+            "quarter_label": label,
+            "header_label": header_label,  # unique key like "2025Q4"
+            "profit": profit,
+            "revenue": revenue,
+        })
+
+    return {
+        "ticker": ticker,
+        "price": price,
+        "shares": shares,
+        "name": name,
+        "quarters": quarters,
+    }
 
 
 def get_next_empty_row(ws):
@@ -203,23 +314,34 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
     """
     num_quarters = len(quarter_metrics)
 
+    # Set data row height
+    ws.row_dimensions[row].height = _DATA_ROW_HEIGHT
+
     # --- Snapshot area (A-G) ---
     # A: ticker
     cell_a = ws.cell(row=row, column=1, value=ticker)
     cell_a.number_format = "@"
+    cell_a.font = _BASE_FONT
+    cell_a.alignment = Alignment(vertical="center")
 
     # B: price
     cell_b = ws.cell(row=row, column=2, value=price)
     cell_b.number_format = "0.00"
+    cell_b.font = _BASE_FONT
+    cell_b.alignment = Alignment(horizontal="right", vertical="center")
 
-    # C: shares
-    cell_c = ws.cell(row=row, column=3, value=shares)
+    # C: shares (rounded to integer)
+    cell_c = ws.cell(row=row, column=3, value=round(shares) if shares else shares)
     cell_c.number_format = '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)'
+    cell_c.font = _BASE_FONT
+    cell_c.alignment = Alignment(horizontal="right", vertical="center")
 
     # D: Market Cap = B*C
     cell_d = ws.cell(row=row, column=4)
     cell_d.value = f"=B{row}*C{row}"
     cell_d.number_format = '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)'
+    cell_d.font = _BASE_FONT
+    cell_d.alignment = Alignment(horizontal="right", vertical="center")
 
     # E: P/E Now = D / first quarter's TTM profit column
     # First quarter section TTM profit is at offset 4 from base col 8 = col 12 (L)
@@ -227,6 +349,8 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
     cell_e = ws.cell(row=row, column=5)
     cell_e.value = f"=D{row}/{ttm_profit_col_1}{row}"
     cell_e.number_format = "0.00_);[Red]\\(0.00\\)"
+    cell_e.font = _BASE_FONT
+    cell_e.alignment = Alignment(horizontal="right", vertical="center")
 
     # F: 市销率 TTM = D / first quarter's TTM revenue column
     # First quarter section TTM revenue is at offset 9 from base col 8 = col 17 (Q)
@@ -234,6 +358,8 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
     cell_f = ws.cell(row=row, column=6)
     cell_f.value = f"=D{row}/{ttm_rev_col_1}{row}"
     cell_f.number_format = "0.00_);[Red]\\(0.00\\)"
+    cell_f.font = _BASE_FONT
+    cell_f.alignment = Alignment(horizontal="right", vertical="center")
 
     # G: 市盈率 上季 = D / second quarter's TTM profit column
     if num_quarters >= 2:
@@ -241,6 +367,11 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         cell_g = ws.cell(row=row, column=7)
         cell_g.value = f"=D{row}/{ttm_profit_col_2}{row}"
         cell_g.number_format = "0.00"
+        cell_g.font = _BASE_FONT
+        cell_g.alignment = Alignment(horizontal="right", vertical="center")
+
+    # Vertical-center alignment for all quarter data cells
+    _qdata_align = Alignment(vertical="center")
 
     # --- Quarter sections ---
     for qi, qm in enumerate(quarter_metrics):
@@ -249,16 +380,22 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         # Offset 0: name (ticker)
         c = ws.cell(row=row, column=base, value=qm["name"])
         c.number_format = "@"
+        c.font = _QDATA_BOLD_FONT
+        c.alignment = _qdata_align
 
         # Offset 1: quarter label
         c = ws.cell(row=row, column=base + 1, value=qm["quarter_label"])
         c.number_format = "@"
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 2: profit (raw value, rounded to integer)
         profit_val = qm["profit"]
         c = ws.cell(row=row, column=base + 2,
                     value=round(profit_val) if profit_val is not None else None)
         c.number_format = '#,##0_);[Red]\\(#,##0\\)'
+        c.font = _QDATA_BOLD_FONT
+        c.alignment = _qdata_align
 
         # Offset 3: profit YoY FORMULA
         profit_col = _col_letter(base + 2)
@@ -270,6 +407,8 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
             c = ws.cell(row=row, column=base + 3)
         c.number_format = "0.00%"
         c.fill = FILL_CYAN
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 4: TTM profit FORMULA
         if qi + 3 < num_quarters:
@@ -279,10 +418,12 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         else:
             c = ws.cell(row=row, column=base + 4)
         c.number_format = '#,##0_);[Red]\\(#,##0\\)'
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 5: TTM profit YoY FORMULA
         ttm_col = _col_letter(base + 4)
-        if qi + 7 < num_quarters:
+        if qi + 4 < num_quarters:
             ttm_col_4q = _col_letter(_quarter_base_col(qi + 4) + 4)
             c = ws.cell(row=row, column=base + 5)
             c.value = f"={ttm_col}{row}/{ttm_col_4q}{row}-1"
@@ -290,21 +431,27 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
             c = ws.cell(row=row, column=base + 5)
         c.number_format = "0.00%"
         c.fill = FILL_CYAN
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 6: TTM profit QoQ FORMULA
-        if qi + 4 < num_quarters:
+        if qi + 1 < num_quarters:
             prev_ttm_col = _col_letter(_quarter_base_col(qi + 1) + 4)
             c = ws.cell(row=row, column=base + 6)
             c.value = f"={ttm_col}{row}/{prev_ttm_col}{row}-1"
         else:
             c = ws.cell(row=row, column=base + 6)
         c.number_format = "0.00%"
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 7: revenue (raw value, rounded to integer)
         rev_val = qm["revenue"]
         c = ws.cell(row=row, column=base + 7,
                     value=round(rev_val) if rev_val is not None else None)
         c.number_format = '#,##0_);[Red]\\(#,##0\\)'
+        c.font = _QDATA_BOLD_FONT
+        c.alignment = _qdata_align
 
         # Offset 8: revenue YoY FORMULA
         rev_col = _col_letter(base + 7)
@@ -316,6 +463,8 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
             c = ws.cell(row=row, column=base + 8)
         c.number_format = "0.00%"
         c.fill = FILL_GREEN
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 9: TTM revenue FORMULA
         if qi + 3 < num_quarters:
@@ -325,10 +474,12 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         else:
             c = ws.cell(row=row, column=base + 9)
         c.number_format = '#,##0_);[Red]\\(#,##0\\)'
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 10: TTM revenue YoY FORMULA
         ttm_rev_col = _col_letter(base + 9)
-        if qi + 7 < num_quarters:
+        if qi + 4 < num_quarters:
             ttm_rev_col_4q = _col_letter(_quarter_base_col(qi + 4) + 9)
             c = ws.cell(row=row, column=base + 10)
             c.value = f"={ttm_rev_col}{row}/{ttm_rev_col_4q}{row}-1"
@@ -336,15 +487,19 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
             c = ws.cell(row=row, column=base + 10)
         c.number_format = "0.00%"
         c.fill = FILL_GREEN
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 11: TTM revenue QoQ FORMULA
-        if qi + 4 < num_quarters:
+        if qi + 1 < num_quarters:
             prev_ttm_rev_col = _col_letter(_quarter_base_col(qi + 1) + 9)
             c = ws.cell(row=row, column=base + 11)
             c.value = f"={ttm_rev_col}{row}/{prev_ttm_rev_col}{row}-1"
         else:
             c = ws.cell(row=row, column=base + 11)
         c.number_format = "0.00%"
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
         # Offset 12: profit margin TTM FORMULA
         ttm_profit_here = _col_letter(base + 4)
@@ -356,6 +511,8 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
             c = ws.cell(row=row, column=base + 12)
         c.number_format = "0.00%"
         c.fill = FILL_GOLD
+        c.font = _QDATA_FONT
+        c.alignment = _qdata_align
 
 
 def delete_stock_row(ws, row):
