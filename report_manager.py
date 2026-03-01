@@ -96,12 +96,9 @@ class ManualInputDialog(tk.Toplevel):
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        # Enable mousewheel / trackpad scrolling globally on this dialog
-        # (bind_all on the toplevel so child Entry widgets don't swallow events)
+        # Mousewheel handler for the canvas
         def _on_mousewheel(event):
             canvas.yview_scroll(-event.delta, "units")
-        self.bind_all("<MouseWheel>", _on_mousewheel)
-        self.bind("<Destroy>", lambda e: self.unbind_all("<MouseWheel>"), add="+")
 
         # Headers
         ttk.Label(self.scroll_frame, text="季度标签", font=_FONTS["heading"]).grid(row=0, column=0, padx=5, pady=(0, 4))
@@ -125,6 +122,14 @@ class ManualInputDialog(tk.Toplevel):
             ttk.Entry(self.scroll_frame, textvariable=income_var, width=15).grid(row=row, column=1, padx=5, pady=2)
             ttk.Entry(self.scroll_frame, textvariable=rev_var, width=15).grid(row=row, column=2, padx=5, pady=2)
             self.quarter_entries.append((label_var, income_var, rev_var))
+
+        # Bind mousewheel to canvas + every child widget recursively
+        def _bind_scroll(widget):
+            widget.bind("<MouseWheel>", _on_mousewheel)
+            for child in widget.winfo_children():
+                _bind_scroll(child)
+        _bind_scroll(canvas)
+        _bind_scroll(q_frame)
 
         # --- Buttons ---
         btn_frame = ttk.Frame(self, padding=(15, 12))
