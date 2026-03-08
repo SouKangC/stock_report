@@ -272,9 +272,9 @@ class StockReportApp:
         self.root.title("美股财务报表管理器")
 
         # Window size and position
-        w, h = 900, 620
+        w, h = 960, 680
         self.root.geometry(f"{w}x{h}")
-        self.root.minsize(750, 520)
+        self.root.minsize(850, 580)
         # Center on screen (upper third for optical center)
         sx = self.root.winfo_screenwidth()
         sy = self.root.winfo_screenheight()
@@ -289,6 +289,7 @@ class StockReportApp:
         self._setup_theme()
         self._build_ui()
         self._load_from_excel()
+        self._auto_refresh_if_stale()
 
     def _setup_theme(self):
         style = ttk.Style()
@@ -393,20 +394,27 @@ class StockReportApp:
         tree_frame = ttk.Frame(self.root, padding=(20, 10))
         tree_frame.pack(fill="both", expand=True)
 
-        columns = ("code", "name", "latest_q", "status")
+        columns = ("code", "name", "latest_q", "status", "source")
         self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings",
                                  selectmode="browse")
         self.tree.heading("code", text="代码")
         self.tree.heading("name", text="名称")
         self.tree.heading("latest_q", text="最新季度")
         self.tree.heading("status", text="状态")
+        self.tree.heading("source", text="来源")
         self.tree.column("code", width=90, anchor="center")
-        self.tree.column("name", width=240)
-        self.tree.column("latest_q", width=110, anchor="center")
-        self.tree.column("status", width=130, anchor="center")
+        self.tree.column("name", width=220)
+        self.tree.column("latest_q", width=100, anchor="center")
+        self.tree.column("status", width=110, anchor="center")
+        self.tree.column("source", width=100, anchor="center")
 
-        # Zebra stripes via tag configuration
+        # Zebra stripes and divider styling
         self.tree.tag_configure("stripe", background=_COLORS["tree_stripe"])
+        self.tree.tag_configure("divider", background="#d1d8e0")
+        self._divider_count = 0
+
+        # Click on "来源" column opens Yahoo Finance
+        self.tree.bind("<ButtonRelease-1>", self._on_tree_click)
 
         scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -418,28 +426,111 @@ class StockReportApp:
         btn_frame = ttk.Frame(self.root, padding=(20, 10))
         btn_frame.pack(fill="x")
 
-        ttk.Button(btn_frame, text="刷新全部",
-                   command=self._refresh_all).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_frame, text="手动编辑",
-                   command=self._manual_edit).pack(side="left", padx=6)
-        ttk.Button(btn_frame, text="删除", style="Danger.TButton",
-                   command=self._delete_stock).pack(side="left", padx=6)
-        ttk.Button(btn_frame, text="导出Excel", style="Accent.TButton",
-                   command=self._export_excel).pack(side="right", padx=0)
-        ttk.Button(btn_frame, text="查看报表",
-                   command=self._open_excel).pack(side="right", padx=(0, 6))
+        # Row 1: main actions (grid for precise column control)
+        row1 = ttk.Frame(btn_frame)
+        row1.pack(fill="x")
+        row1.columnconfigure(4, weight=1)  # spacer column stretches
+
+        ttk.Button(row1, text="刷新价格",
+                   command=self._refresh_all).grid(row=0, column=0, padx=(0, 6))
+        ttk.Button(row1, text="全量刷新",
+                   command=lambda: self._refresh_all(full=True)).grid(row=0, column=1, padx=6)
+        ttk.Button(row1, text="手动编辑",
+                   command=self._manual_edit).grid(row=0, column=2, padx=6)
+        ttk.Button(row1, text="删除", style="Danger.TButton",
+                   command=self._delete_stock).grid(row=0, column=3, padx=6)
+        # column 4 = empty spacer
+        ttk.Button(row1, text="查看报表",
+                   command=self._open_excel).grid(row=0, column=5, padx=(0, 6), sticky="e")
+        ttk.Button(row1, text="导出Excel", style="Accent.TButton",
+                   command=self._export_excel).grid(row=0, column=6, sticky="e")
+
+        # Row 2: reorder / divider (centered)
+        row2 = ttk.Frame(btn_frame)
+        row2.pack(pady=(8, 0))
+
+        ttk.Label(row2, text="排列:", font=_FONTS["small"],
+                  foreground=_COLORS["status_fg"]).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text=" ▲ 上移 ",
+                   command=self._move_up).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text=" ▼ 下移 ",
+                   command=self._move_down).pack(side="left", padx=4)
+        ttk.Button(row2, text=" ─ 分隔线 ",
+                   command=self._add_divider).pack(side="left", padx=4)
 
         # --- Status bar ---
+        status_frame = ttk.Frame(self.root)
+        status_frame.pack(fill="x", side="bottom")
+
         self.status_var = tk.StringVar(value="就绪")
-        status_bar = ttk.Label(self.root, textvariable=self.status_var,
-                               style="Status.TLabel", anchor="w")
-        status_bar.pack(fill="x", side="bottom")
+        ttk.Label(status_frame, textvariable=self.status_var,
+                  style="Status.TLabel", anchor="w").pack(side="left", fill="x", expand=True)
+
+        self.progress = ttk.Progressbar(status_frame, length=180, mode="determinate")
+        # Hidden by default; shown during refresh
+
+    def _on_tree_click(self, event):
+        """Open Yahoo Finance page when the '来源' column is clicked."""
+        col_id = self.tree.identify_column(event.x)
+        if col_id != "#5":  # source is the 5th column
+            return
+        row_id = self.tree.identify_row(event.y)
+        if not row_id or row_id.startswith("---div"):
+            return
+        import webbrowser
+        webbrowser.open(f"https://finance.yahoo.com/quote/{row_id}/")
 
     def _restripe(self):
         """Re-apply zebra stripe tags to all treeview rows."""
-        for i, iid in enumerate(self.tree.get_children()):
-            tags = ("stripe",) if i % 2 == 1 else ()
-            self.tree.item(iid, tags=tags)
+        stock_idx = 0
+        for iid in self.tree.get_children():
+            if iid.startswith("---div"):
+                self.tree.item(iid, tags=("divider",))
+            else:
+                tags = ("stripe",) if stock_idx % 2 == 1 else ()
+                self.tree.item(iid, tags=tags)
+                stock_idx += 1
+
+    # -- Reorder / divider ---------------------------------------------------
+
+    def _move_up(self):
+        """Move the selected item up one position."""
+        sel = self.tree.selection()
+        if not sel:
+            return
+        iid = sel[0]
+        idx = self.tree.index(iid)
+        if idx > 0:
+            self.tree.move(iid, "", idx - 1)
+            self._restripe()
+            self._save_all_to_excel()
+
+    def _move_down(self):
+        """Move the selected item down one position."""
+        sel = self.tree.selection()
+        if not sel:
+            return
+        iid = sel[0]
+        children = self.tree.get_children()
+        idx = self.tree.index(iid)
+        if idx < len(children) - 1:
+            self.tree.move(iid, "", idx + 1)
+            self._restripe()
+            self._save_all_to_excel()
+
+    def _add_divider(self):
+        """Insert a visual divider below the selected item (or at the end)."""
+        sel = self.tree.selection()
+        if sel:
+            idx = self.tree.index(sel[0]) + 1
+        else:
+            idx = "end"
+        div_id = f"---div{self._divider_count}"
+        self._divider_count += 1
+        self.tree.insert("", idx, iid=div_id,
+                         values=("────", "────────────", "────", "────", ""))
+        self._restripe()
+        self._save_all_to_excel()
 
     # -- Excel I/O -----------------------------------------------------------
 
@@ -447,7 +538,7 @@ class StockReportApp:
         return datetime.now().strftime("%y%m%d")
 
     def _load_from_excel(self):
-        """Load existing stocks and ALL their quarterly data from the Excel file."""
+        """Load existing stocks and dividers from the Excel file, preserving order."""
         path = self.excel_path.get()
         if not os.path.exists(path):
             self.status_var.set("Excel文件不存在，将在添加第一只股票时创建")
@@ -455,13 +546,23 @@ class StockReportApp:
 
         try:
             wb, ws = excel_writer.load_or_create(path)
-            stocks = excel_writer.read_existing_stocks(ws)
-            for ticker, row_num in stocks.items():
+            entries = excel_writer.read_row_order(ws)
+            stock_count = 0
+            last_q_count = 0
+            for entry_type, ticker, row_num in entries:
+                if entry_type == "divider":
+                    div_id = f"---div{self._divider_count}"
+                    self._divider_count += 1
+                    self.tree.insert("", "end", iid=div_id,
+                                     values=("────", "────────────", "────", "────", ""))
+                    continue
+
                 row_data = excel_writer.read_stock_row(ws, row_num)
                 # Convert read quarters to quarter_metrics format
                 quarter_metrics = []
+                seen_hl = set()
                 for q in row_data["quarters"]:
-                    # Filter out pre-2017 data
+                    # Filter out pre-2017 data and deduplicate by header_label
                     hl = q.get("header_label", "")
                     if hl:
                         try:
@@ -469,6 +570,9 @@ class StockReportApp:
                                 continue
                         except (ValueError, IndexError):
                             pass
+                        if hl in seen_hl:
+                            continue
+                        seen_hl.add(hl)
                     quarter_metrics.append({
                         "name": q.get("name", ticker),
                         "quarter_label": q["quarter_label"],
@@ -491,11 +595,13 @@ class StockReportApp:
                     "quarter_metrics": quarter_metrics,
                 }
                 name = row_data["name"] or ticker
-                latest_q = quarter_metrics[0]["quarter_label"] if quarter_metrics else "-"
+                latest_q = self._format_latest_q(quarter_metrics[0]) if quarter_metrics else "-"
                 self.tree.insert("", "end", iid=ticker,
-                                 values=(ticker, name, latest_q, "已加载"))
+                                 values=(ticker, name, latest_q, "已加载", "Yahoo ↗"))
+                stock_count += 1
+                last_q_count = len(quarter_metrics)
             self._restripe()
-            self.status_var.set(f"已加载 {len(stocks)} 只股票 ({len(quarter_metrics) if stocks else 0} 季度) | {path}")
+            self.status_var.set(f"已加载 {stock_count} 只股票 ({last_q_count} 季度) | {path}")
         except Exception as e:
             self.status_var.set(f"加载失败: {e}")
 
@@ -521,20 +627,29 @@ class StockReportApp:
         # Write headers
         excel_writer.write_headers(ws, max_q, date_str)
 
-        # Collect quarter labels for header row from the stock with most data
-        best_metrics = []
-        for ticker, data in self._stock_data.items():
-            metrics = data.get("quarter_metrics", [])
-            if len(metrics) > len(best_metrics):
-                best_metrics = metrics
-        if best_metrics:
-            header_labels = [self._format_header_label(m) for m in best_metrics]
+        # Build unified calendar quarter timeline for headers
+        header_labels = self._build_quarter_timeline(max_q)
+        if header_labels:
             excel_writer.set_quarter_header_labels(ws, header_labels)
 
-        # Write each stock
+        # Set zoom and quarter navigation bookmarks
+        excel_writer.setup_view(ws)
+        if header_labels:
+            excel_writer.add_quarter_nav(wb, ws, header_labels)
+
+        # Write rows in treeview order; dividers apply border to the row above
         row = 2
-        for ticker in list(self._stock_data.keys()):
-            data = self._stock_data[ticker]
+        children = self.tree.get_children()
+        for i, iid in enumerate(children):
+            if iid.startswith("---div"):
+                # Apply bold bottom border to the previous stock row
+                if row > 2:
+                    excel_writer.apply_divider_border(ws, row - 1, max_q)
+                continue
+            ticker = iid
+            data = self._stock_data.get(ticker)
+            if not data:
+                continue
             info = data.get("info", {})
             metrics = data.get("quarter_metrics", [])
             price = info.get("price")
@@ -574,6 +689,48 @@ class StockReportApp:
         if date and hasattr(date, "year"):
             return self._date_to_quarter_label(date)
         return metric.get("quarter_label", "")
+
+    def _build_quarter_timeline(self, count):
+        """Build a calendar quarter timeline of `count` labels, newest first.
+
+        Finds the newest quarter across all stocks, then counts back.
+        E.g. ['2025Q4', '2025Q3', '2025Q2', '2025Q1', '2024Q4', ...]
+        """
+        # Find newest header label across all stocks
+        newest_year, newest_q = 2025, 4
+        for data in self._stock_data.values():
+            metrics = data.get("quarter_metrics", [])
+            if not metrics:
+                continue
+            hl = self._format_header_label(metrics[0])
+            if hl and "Q" in hl:
+                try:
+                    y = int(hl[:4])
+                    q = int(hl[hl.index("Q") + 1:])
+                    if (y, q) > (newest_year, newest_q):
+                        newest_year, newest_q = y, q
+                except (ValueError, IndexError):
+                    pass
+
+        labels = []
+        y, q = newest_year, newest_q
+        for _ in range(count):
+            labels.append(f"{y}Q{q}")
+            q -= 1
+            if q == 0:
+                q = 4
+                y -= 1
+        return labels
+
+    def _format_latest_q(self, metric):
+        """Format latest quarter for treeview display, e.g. '1231/Q4'."""
+        ql = metric.get("quarter_label", "")
+        hl = self._format_header_label(metric)
+        mmdd = ql[:4] if len(ql) >= 4 else ""
+        q_num = hl[hl.index("Q"):] if hl and "Q" in hl else ""
+        if mmdd and q_num:
+            return f"{mmdd}/{q_num}"
+        return hl or ql
 
     # -- Stock operations ----------------------------------------------------
 
@@ -646,14 +803,14 @@ class StockReportApp:
         }
 
         name = info.get("name", ticker)
-        latest_q = merged[0]["quarter_label"] if merged else "-"
+        latest_q = self._format_latest_q(merged[0]) if merged else "-"
         num_q = len(merged)
 
         if self.tree.exists(ticker):
-            self.tree.item(ticker, values=(ticker, name, latest_q, f"✓ {num_q}季度"))
+            self.tree.item(ticker, values=(ticker, name, latest_q, f"✓ {num_q}季度", "Yahoo ↗"))
         else:
             self.tree.insert("", "end", iid=ticker,
-                             values=(ticker, name, latest_q, f"✓ {num_q}季度"))
+                             values=(ticker, name, latest_q, f"✓ {num_q}季度", "Yahoo ↗"))
         self._restripe()
 
         self._save_all_to_excel()
@@ -676,42 +833,107 @@ class StockReportApp:
         }
 
         name = info.get("name", ticker)
-        latest_q = metrics[0]["quarter_label"] if metrics else "-"
+        latest_q = self._format_latest_q(metrics[0]) if metrics else "-"
 
         if self.tree.exists(ticker):
-            self.tree.item(ticker, values=(ticker, name, latest_q, "✎ 手动输入"))
+            self.tree.item(ticker, values=(ticker, name, latest_q, "✎ 手动输入", "Yahoo ↗"))
         else:
             self.tree.insert("", "end", iid=ticker,
-                             values=(ticker, name, latest_q, "✎ 手动输入"))
+                             values=(ticker, name, latest_q, "✎ 手动输入", "Yahoo ↗"))
         self._restripe()
 
         self._save_all_to_excel()
 
-    def _refresh_all(self):
-        """Refresh all stocks in background threads."""
+    def _needs_quarterly_update(self, ticker):
+        """Check if a stock likely has new quarterly data we don't have.
+
+        Returns True if the newest quarter in our data is > 100 days old,
+        meaning a new earnings report has probably been filed.
+        """
+        data = self._stock_data.get(ticker, {})
+        metrics = data.get("quarter_metrics", [])
+        if not metrics:
+            return True
+        hl = metrics[0].get("header_label", "")
+        if not hl or "Q" not in hl:
+            return True
+        try:
+            y = int(hl[:4])
+            q = int(hl[hl.index("Q") + 1:])
+            # Estimate quarter end date (mid-quarter month)
+            quarter_end_month = q * 3
+            from datetime import date
+            quarter_end = date(y, quarter_end_month, 28)
+            days_old = (date.today() - quarter_end).days
+            return days_old > 100
+        except (ValueError, IndexError):
+            return True
+
+    def _auto_refresh_if_stale(self):
+        """Auto-refresh all stocks if the Excel file is more than a day old."""
+        if not self._stock_data:
+            return
+        path = self.excel_path.get()
+        if not os.path.exists(path):
+            return
+        mtime = datetime.fromtimestamp(os.path.getmtime(path))
+        age = datetime.now() - mtime
+        if age.total_seconds() > 86400:  # older than 24 hours
+            self.status_var.set(f"数据已过期 ({age.days}天前更新)，正在自动刷新...")
+            self.root.after(500, self._refresh_all)
+
+    def _refresh_all(self, full=False):
+        """Smart refresh: update prices always, fetch quarterly data only when needed.
+
+        Args:
+            full: If True, force re-fetch all quarterly data for every stock.
+        """
         tickers = list(self._stock_data.keys())
         if not tickers:
             self.status_var.set("没有股票需要刷新")
             return
 
-        self.status_var.set(f"正在刷新 {len(tickers)} 只股票...")
         total = len(tickers)
+        self.progress["maximum"] = total
+        self.progress["value"] = 0
+        self.progress.pack(side="right", padx=(0, 8), pady=2)
+        self.status_var.set(f"正在刷新 0/{total} ...")
         done = {"count": 0}
+
+        def on_one_done():
+            done["count"] += 1
+            self.progress["value"] = done["count"]
+            self.status_var.set(f"正在刷新 {done['count']}/{total} ...")
+            if done["count"] == total:
+                self._save_all_to_excel()
+                self.progress.pack_forget()
 
         def fetch_one(t):
             info = data_fetcher.fetch_stock_info(t)
-            quarters = data_fetcher.fetch_quarterly_financials(t)
-            if info and quarters:
-                metrics = calculator.build_quarter_metrics(quarters, t)
-                for m, q in zip(metrics, quarters):
-                    m["date"] = q["date"]
-                self.root.after(0, lambda: self._on_fetch_success(t, info, metrics, quarters))
-            else:
-                self.root.after(0, lambda: self._mark_fetch_failed(t))
+            need_quarters = full or self._needs_quarterly_update(t)
 
-            done["count"] += 1
-            if done["count"] == total:
-                self.root.after(0, lambda: self._save_all_to_excel())
+            if need_quarters:
+                quarters = data_fetcher.fetch_quarterly_financials(t)
+                if info and quarters:
+                    metrics = calculator.build_quarter_metrics(quarters, t)
+                    for m, q in zip(metrics, quarters):
+                        m["date"] = q["date"]
+                    self.root.after(0, lambda: (self._on_fetch_success(t, info, metrics, quarters), on_one_done()))
+                    return
+            elif info:
+                # Price-only update — just refresh info, keep existing quarters
+                def price_update():
+                    self._stock_data[t]["info"] = info
+                    name = info.get("name", t)
+                    vals = list(self.tree.item(t, "values"))
+                    vals[1] = name
+                    vals[3] = "✓ 已更新"
+                    self.tree.item(t, values=vals)
+                    on_one_done()
+                self.root.after(0, price_update)
+                return
+
+            self.root.after(0, lambda: (self._mark_fetch_failed(t), on_one_done()))
 
         for t in tickers:
             threading.Thread(target=fetch_one, args=(t,), daemon=True).start()
@@ -748,18 +970,25 @@ class StockReportApp:
         self._stock_data[ticker] = existing
 
         name = existing.get("info", {}).get("name", ticker)
-        latest_q = metrics[0]["quarter_label"] if metrics else "-"
-        self.tree.item(ticker, values=(ticker, name, latest_q, "✎ 已编辑"))
+        latest_q = self._format_latest_q(metrics[0]) if metrics else "-"
+        self.tree.item(ticker, values=(ticker, name, latest_q, "✎ 已编辑", "Yahoo ↗"))
         self._save_all_to_excel()
 
     def _delete_stock(self):
-        """Delete the selected stock."""
+        """Delete the selected stock or divider."""
         sel = self.tree.selection()
         if not sel:
-            messagebox.showinfo("提示", "请先选中一只股票")
+            messagebox.showinfo("提示", "请先选中一只股票或分隔线")
             return
 
-        ticker = sel[0]
+        iid = sel[0]
+        if iid.startswith("---div"):
+            self.tree.delete(iid)
+            self._restripe()
+            self._save_all_to_excel()
+            return
+
+        ticker = iid
         if not messagebox.askyesno("确认删除", f"确定要删除 {ticker} 吗?"):
             return
 
@@ -785,11 +1014,17 @@ class StockReportApp:
 
     def _open_excel(self):
         """Open the saved Excel file with the system default application."""
+        import sys
         path = self.excel_path.get()
         if not os.path.exists(path):
             messagebox.showinfo("提示", "Excel文件不存在，请先添加股票")
             return
-        subprocess.Popen(["open", path])
+        if sys.platform == "win32":
+            os.startfile(path)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
 
     def _browse_excel(self):
         path = filedialog.askopenfilename(

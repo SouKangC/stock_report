@@ -4,6 +4,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Border, Font, PatternFill, Alignment, Side
 from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -210,6 +211,27 @@ def read_existing_stocks(ws):
         if val_str:
             stocks[val_str] = row
     return stocks
+
+
+def read_row_order(ws):
+    """Scan rows from row 2 downward. Return ordered list of entries.
+
+    Each entry is ("stock", ticker, row_number).
+    A stock entry with a medium bottom border means a divider follows it;
+    in that case an extra ("divider", None, row_number) entry is appended.
+    """
+    entries = []
+    for row in range(2, ws.max_row + 1):
+        val = ws.cell(row=row, column=1).value
+        if val is None:
+            continue
+        val_str = str(val).strip()
+        if val_str == "" or val_str == "代码":
+            continue
+        entries.append(("stock", val_str, row))
+        if row_has_divider_border(ws, row):
+            entries.append(("divider", None, row))
+    return entries
 
 
 def _is_quarter_label(val):
@@ -528,9 +550,57 @@ def write_stock_row(ws, row, ticker, price, shares, quarter_metrics, date_str):
         c.alignment = _qdata_align
 
 
+def apply_divider_border(ws, row, num_quarters):
+    """Apply a bold bottom border to an existing stock row (acts as divider)."""
+    last_col = QUARTER_START_COL + num_quarters * QUARTER_SECTION_WIDTH - 1
+    for col in range(1, max(last_col + 1, 8)):
+        cell = ws.cell(row=row, column=col)
+        # Merge existing border with the new bottom border
+        old = cell.border
+        cell.border = Border(
+            left=old.left, right=old.right, top=old.top,
+            bottom=Side(style="medium"),
+        )
+
+
+def row_has_divider_border(ws, row):
+    """Check if a data row has a medium bottom border (i.e. divider)."""
+    border = ws.cell(row=row, column=1).border
+    return border and border.bottom and border.bottom.style == "medium"
+
+
 def delete_stock_row(ws, row):
     """Delete the given row and shift remaining rows up."""
     ws.delete_rows(row, 1)
+
+
+def setup_view(ws, zoom=160):
+    """Set sheet zoom level and freeze the header row + snapshot columns."""
+    ws.sheet_view.zoomScale = zoom
+    ws.freeze_panes = "H2"  # freeze row 1 and columns A-G
+
+
+def add_quarter_nav(wb, ws, quarter_labels):
+    """Add defined-name bookmarks for each quarter section for quick navigation.
+
+    In Excel, these appear in the Name Box dropdown (left of the formula bar).
+    Clicking a name jumps to that quarter's column.
+    """
+    sheet_title = ws.title
+    seen = set()
+    for qi, label in enumerate(quarter_labels):
+        if not label or label in seen:
+            continue
+        seen.add(label)
+        col = _quarter_base_col(qi)
+        col_letter = get_column_letter(col)
+        # Zero-padded index so alphabetical sort = newest first
+        name = f"Nav{qi + 1:02d}_{label}"
+        try:
+            dn = DefinedName(name, attr_text=f"'{sheet_title}'!${col_letter}$1")
+            wb.defined_names.add(dn)
+        except Exception:
+            pass  # skip invalid names
 
 
 def save_workbook(wb, filepath):

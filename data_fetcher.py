@@ -379,9 +379,50 @@ def fetch_quarterly_financials(symbol):
             # Foreign companies use IFRS, no quarterly SEC data — use yfinance
             return _fetch_quarterly_fallback(symbol)
 
-        # --- Net Income ---
-        ni_entries = facts.get("NetIncomeLoss", {}).get("units", {}).get("USD", [])
-        ni_quarterly, ni_annual = _extract_quarterly_values(ni_entries)
+        # --- Net Income (try multiple XBRL tags, earlier tag has priority) ---
+        ni_tags = [
+            "NetIncomeLoss",
+            "ProfitLoss",
+            "NetIncomeLossAvailableToCommonStockholdersBasic",
+        ]
+        ni_quarterly = {}
+        ni_annual = {}
+        for tag in ni_tags:
+            tag_entries = facts.get(tag, {}).get("units", {}).get("USD", [])
+            if not tag_entries:
+                continue
+            q, a = _extract_quarterly_values(tag_entries)
+            for frame, entry in q.items():
+                if frame not in ni_quarterly:
+                    ni_quarterly[frame] = entry
+            for frame, entry in a.items():
+                if frame not in ni_annual:
+                    ni_annual[frame] = entry
+
+        # Post-merge: compute missing Q4 from merged NI quarterly + annual
+        for ann_frame, ann_item in ni_annual.items():
+            year_str = ann_frame[2:]
+            existing_qs = set()
+            for f in ni_quarterly:
+                if f.startswith(f"CY{year_str}Q"):
+                    try:
+                        existing_qs.add(int(f[-1]))
+                    except ValueError:
+                        pass
+            missing_qs = {1, 2, 3, 4} - existing_qs
+            if len(missing_qs) != 1:
+                continue
+            missing_q = missing_qs.pop()
+            missing_frame = f"CY{year_str}Q{missing_q}"
+            other_sum = sum(
+                ni_quarterly[f"CY{year_str}Q{q}"]["val"]
+                for q in existing_qs
+            )
+            ni_quarterly[missing_frame] = {
+                "val": ann_item["val"] - other_sum,
+                "end": ann_item.get("end", ""),
+                "frame": missing_frame,
+            }
 
         # --- Revenue (try multiple XBRL tags, earlier tag has priority) ---
         rev_tags = [
@@ -390,14 +431,45 @@ def fetch_quarterly_financials(symbol):
             "Revenues",
         ]
         rev_quarterly = {}
+        rev_annual = {}
         for tag in rev_tags:
             tag_entries = facts.get(tag, {}).get("units", {}).get("USD", [])
             if not tag_entries:
                 continue
-            q, _ = _extract_quarterly_values(tag_entries)
+            q, a = _extract_quarterly_values(tag_entries)
             for frame, entry in q.items():
                 if frame not in rev_quarterly:
                     rev_quarterly[frame] = entry
+            for frame, entry in a.items():
+                if frame not in rev_annual:
+                    rev_annual[frame] = entry
+
+        # Post-merge: compute missing Q4 from merged quarterly + annual data
+        for ann_frame, ann_item in rev_annual.items():
+            year_str = ann_frame[2:]  # "CY2020" -> "2020"
+            existing_qs = set()
+            for f in rev_quarterly:
+                if f.startswith(f"CY{year_str}Q"):
+                    try:
+                        existing_qs.add(int(f[-1]))
+                    except ValueError:
+                        pass
+            missing_qs = {1, 2, 3, 4} - existing_qs
+            if len(missing_qs) != 1:
+                continue
+            missing_q = missing_qs.pop()
+            missing_frame = f"CY{year_str}Q{missing_q}"
+            # Q4 = annual - sum of other 3 quarters
+            other_sum = sum(
+                rev_quarterly[f"CY{year_str}Q{q}"]["val"]
+                for q in existing_qs
+            )
+            ann_end = ann_item.get("end", "")
+            rev_quarterly[missing_frame] = {
+                "val": ann_item["val"] - other_sum,
+                "end": ann_end,
+                "frame": missing_frame,
+            }
 
         # --- Fiscal year end month (from most recent annual NI entry) ---
         fiscal_month = 12
@@ -455,8 +527,16 @@ def fetch_quarterly_financials(symbol):
             # SEC had the company but no quarterly data — try yfinance
             return _fetch_quarterly_fallback(symbol)
 
-        results.sort(key=lambda r: r["date"], reverse=True)
-        return results
+        # Deduplicate by date (keep first occurrence — has most data)
+        seen_dates = set()
+        deduped = []
+        for r in results:
+            if r["date"] not in seen_dates:
+                seen_dates.add(r["date"])
+                deduped.append(r)
+
+        deduped.sort(key=lambda r: r["date"], reverse=True)
+        return deduped
 
     except Exception:
         # SEC fetch failed — try yfinance as fallback
